@@ -897,7 +897,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done (evidence required)
 
 | Gate | Covers | Status | Evidence (command + result, or file) |
 |---|---|---|---|
-| G0 Repo & tooling | R12 R14 | [ ] | |
+| G0 Repo & tooling | R12 R14 | [!] | `uv run pytest` (1 passed), `uv run ruff check .` (clean), `uv run mypy src` (0 issues), `docker compose config` valid, `/healthz` -> `{"ok":true}`, 6 commits; blocked on `docker compose up` (Docker Desktop daemon not running) and CI remote push |
 | G1 Document prep & index | R2 | [ ] | |
 | G2 Status map & retrieval | R3 | [ ] | |
 | G3 Model config & adapters | R4 R17 | [ ] | |
@@ -926,6 +926,8 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done (evidence required)
 |---|---|
 | Groq for all dev models; Anthropic adapter tested via fake server | One key, fast, 4 production models of different sizes; brief requires both API styles |
 | LangSmith optional and sampled | Reviewers have no account; tracing must never affect correctness or latency |
+| Python `>=3.12,<3.14` locally; Python 3.12 in Docker | `uv python install 3.12` timed out downloading from GitHub; used installed Python 3.13.1 locally while keeping Python 3.12 in `Dockerfile` and CI |
+| G0 Docker & CI check deferred | `docker compose up` failed because Docker Desktop Linux engine pipe is not running; `docker compose config` and local `uvicorn` `/healthz` passed. GitHub remote not yet added for CI run |
 
 ### Open questions / blockers
 - [ ] Copy real Groq limits and prices from your console into `config/models.yaml`.
