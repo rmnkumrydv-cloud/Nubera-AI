@@ -1,0 +1,74 @@
+"""Command-line entrypoints for Compliance Planner."""
+
+from __future__ import annotations
+
+import sys
+
+import typer
+import uvicorn
+
+app = typer.Typer(name="planner", help="Compliance Planner CLI", no_args_is_help=True)
+
+
+@app.command()
+def prep() -> None:
+    """Parse raw regulatory documents and build search indices."""
+    typer.echo("prep: not yet implemented (Gate G1)")
+    raise typer.Exit(code=1)
+
+
+@app.command()
+def serve(
+    host: str = typer.Option("0.0.0.0", help="Bind host"),
+    port: int = typer.Option(8000, help="Bind port"),
+    reload: bool = typer.Option(False, help="Enable auto-reload"),
+) -> None:
+    """Start the FastAPI service."""
+    uvicorn.run("planner.api.main:app", host=host, port=port, reload=reload)
+
+
+@app.command(name="eval")
+def eval_cmd(
+    combo: str = typer.Option("selected", help="Model combo ('selected' or JSON)"),
+    concurrency: int = typer.Option(4, help="Max concurrent evaluations"),
+    label: str = typer.Option("dev", help="Output report label"),
+) -> None:
+    """Run evaluation suite against scenarios."""
+    typer.echo(f"eval ({combo}, concurrency={concurrency}, label={label}): Gate G8")
+    raise typer.Exit(code=1)
+
+
+@app.command()
+def optimize(
+    eval_path: str = typer.Option("eval/scenarios.jsonl", "--eval", help="Path to eval JSONL"),
+    min_quality: float = typer.Option(0.8, "--min-quality", help="Minimum quality bar"),
+    budget_usd: float = typer.Option(5.0, "--budget-usd", help="Max search budget in USD"),
+) -> None:
+    """Search model combinations across pipeline steps and select the cheapest passing config."""
+    typer.echo(
+        f"optimize (eval={eval_path}, min_quality={min_quality}, budget_usd={budget_usd}): Gate G9"
+    )
+    raise typer.Exit(code=1)
+
+
+@app.command()
+def loadtest(
+    n: int = typer.Option(25, "--n", help="Concurrent requests"),
+    target: str = typer.Option("http://localhost:8000", help="Target service URL"),
+    scenarios: str = typer.Option("eval/scenarios.jsonl", help="Scenarios JSONL path"),
+) -> None:
+    """Run parallel load test against the running service."""
+    typer.echo(f"loadtest (n={n}, target={target}, scenarios={scenarios}): Gate G10")
+    raise typer.Exit(code=1)
+
+
+def optimize_main() -> None:
+    """Standalone console script entrypoint for `optimize`."""
+    typer.run(optimize)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "optimize":
+        app()
+    else:
+        app()
