@@ -1,0 +1,25 @@
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+# Python & tooling
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# Runtime state & large generated artefacts
+data/state/
+data/index/
+reports/*.tmp
+
+# Original assignment zip extract (canonical copy lives in data/raw/)
+Compliance Planner - Documents/
+AI Engineer Intern Assignment (1).pdf
