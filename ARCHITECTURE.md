@@ -902,7 +902,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done (evidence required)
 | G2 Status map & retrieval | R3 | [x] | Hand-verified `data/status.yaml` (16 docs, section overrides, missing refs); `uv run pytest` (11 passed, incl. `test_retrieval_p95_under_150ms`), `ruff` & `mypy` clean |
 | G3 Model config & adapters | R4 R17 | [x] | `uv run pytest` (15 passed: OpenAI+Anthropic fake server, Anthropic contract test, R4 swap & R17 reviewer minimal YAML + stale selected), `ruff` & `mypy` clean; `planner llm-ping` CLI ready for live `GROQ_API_KEY` |
 | G4 Reliability layer | R6 R7 R8 | [x] | `uv run pytest` (19 passed: 200-call 60s sliding-window limiter, 50-parallel $0.01 micro-USD ledger exactness, breaker, cache, retries/fallbacks), `ruff` & `mypy` clean |
-| G5 Pipeline & prompts | R1 R2 R3 | [ ] | |
+| G5 Pipeline & prompts | R1 R2 R3 | [x] | `uv run pytest` (22 passed: E1-E3 end-to-end with raw PDF quote check, invented-quote drop, fuzzy >=0.92 recovery), `ruff` & `mypy` clean; `reports/manual_review.md` recorded |
 | G6 Service API | R9 R8 | [ ] | |
 | G7 Observability | — | [ ] | |
 | G8 Evaluation | R11 R16 | [ ] | |
