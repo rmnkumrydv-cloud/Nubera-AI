@@ -7,11 +7,12 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, Query, Request, Response
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from planner.api.deps import AppContainer, build_container
 from planner.api.errors import (
@@ -32,11 +33,12 @@ from planner.observe import (
 from planner.observe.tracing import should_sample
 from planner.pipeline.context import RequestContext
 from planner.pipeline.run import run_plan_pipeline
-from planner.retrieve import RetrievalIndex
+from planner.retrieve import RetrievalIndex, retrieve_for_queries
 from planner.schemas import PlanRequest, PlanResponse
 from planner.settings import Settings, get_settings
 
 SEMAPHORE_WAIT_TIMEOUT_S = 5.0
+_STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
 
 
 def create_app(
@@ -78,6 +80,11 @@ def create_app(
             return response
         finally:
             clear_request_context()
+
+    @application.get("/", response_class=HTMLResponse, include_in_schema=False)
+    async def ui_home() -> HTMLResponse:
+        """Serve the single-page Compliance Planner workbench UI."""
+        return HTMLResponse(content=_STATIC_INDEX.read_text(encoding="utf-8"))
 
     @application.get("/healthz")
     async def healthz() -> dict[str, bool]:
@@ -136,6 +143,75 @@ def create_app(
                 for step, sc in container.selected_steps.items()
             },
             "judge_model": container.models_runtime.judge_model_id,
+        }
+
+    @application.get("/v1/corpus")
+    async def corpus_info(request: Request) -> dict[str, Any]:
+        """Return indexed document metadata and regulatory currency links."""
+        container: AppContainer = request.app.state.container
+        if container.index is None:
+            raise ServiceNotReadyError("Retrieval index not loaded (run `planner prep`).")
+        grouped: dict[str, dict[str, Any]] = {}
+        for doc_id, idxs in sorted(container.index.chunks_by_doc.items()):
+            doc_chunks = [container.index.chunks[i] for i in idxs]
+            first = doc_chunks[0]
+            meta = container.index.doc_meta.get(doc_id)
+            grouped[doc_id] = {
+                "doc_id": doc_id,
+                "filename": first.filename,
+                "pages": max((c.page for c in doc_chunks), default=0),
+                "chunks": len(doc_chunks),
+                "tables": sum(1 for c in doc_chunks if c.is_table),
+                "status": meta.status if meta else first.status,
+                "authority_rank": meta.authority_rank if meta else first.authority_rank,
+                "families": list(meta.families) if meta else [],
+                "replaced_by": list(meta.replaced_by) if meta else list(first.replaced_by),
+                "amended_by": list(meta.amended_by) if meta else list(first.amended_by),
+                "clarified_by": list(meta.clarified_by) if meta else [],
+            }
+        return {
+            "documents": list(grouped.values()),
+            "missing_references": [
+                {"ref": mr.ref, "cited_in": mr.cited_in}
+                for mr in container.index.missing_references
+            ],
+        }
+
+    @application.get("/v1/search")
+    async def search_corpus(
+        request: Request,
+        q: str = Query(min_length=2, max_length=500),
+        family: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        """Run zero-LLM hybrid status-aware retrieval across the indexed corpus."""
+        container: AppContainer = request.app.state.container
+        if container.index is None:
+            raise ServiceNotReadyError("Retrieval index not loaded (run `planner prep`).")
+        families: list[str] | None = None
+        if family in {"algo", "nnf", "ra"}:
+            families = [family]
+        pack = await asyncio.to_thread(
+            retrieve_for_queries, container.index, [q], families=families
+        )
+        return {
+            "query": q,
+            "total_tokens": pack.total_tokens,
+            "missing_notes": pack.missing_notes,
+            "override_notes": pack.override_notes,
+            "chunks": [
+                {
+                    "chunk_id": ch.chunk_id,
+                    "doc_id": ch.doc_id,
+                    "filename": ch.filename,
+                    "page": ch.page,
+                    "section_path": ch.section_path,
+                    "status": ch.status,
+                    "is_table": ch.is_table,
+                    "tokens": ch.tokens,
+                    "text": ch.text,
+                }
+                for ch in pack.chunks
+            ],
         }
 
     @application.post("/v1/plan", response_model=PlanResponse)

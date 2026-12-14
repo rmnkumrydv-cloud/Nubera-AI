@@ -77,6 +77,18 @@ def test_api_plan_success_and_all_endpoints(
         assert r_cfg.status_code == 200
         assert "secret-should-not-leak" not in r_cfg.text
 
+        r_home = client.get("/")
+        assert r_home.status_code == 200
+        assert "SEBI &amp; NSE Compliance Planner" in r_home.text
+
+        r_corpus = client.get("/v1/corpus")
+        assert r_corpus.status_code == 200
+        assert len(r_corpus.json()["documents"]) == 16
+
+        r_search = client.get("/v1/search", params={"q": "OAuth static IP", "family": "algo"})
+        assert r_search.status_code == 200
+        assert len(r_search.json()["chunks"]) >= 1
+
         # 200 POST /v1/plan matching exact brief JSON contract
         resp = client.post(
             "/v1/plan",

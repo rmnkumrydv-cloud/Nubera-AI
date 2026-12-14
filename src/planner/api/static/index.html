@@ -1,0 +1,919 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Compliance Planner — SEBI & NSE Regulatory Workbench</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --surface: #121931;
+      --surface-2: #182242;
+      --border: #27345e;
+      --text: #e7ecf7;
+      --muted: #98a6c8;
+      --accent: #6384ff;
+      --accent-hover: #7c98ff;
+      --green: #22c55e;
+      --green-bg: rgba(34, 197, 94, 0.12);
+      --red: #f43f5e;
+      --red-bg: rgba(244, 63, 94, 0.12);
+      --amber: #f59e0b;
+      --amber-bg: rgba(245, 158, 11, 0.13);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    a { color: var(--accent-hover); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(11, 16, 32, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .logo {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #4f6ef7, #22c55e);
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 16px;
+      color: #fff;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .brand small {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--amber);
+    }
+    .dot.ok { background: var(--green); }
+    .dot.err { background: var(--red); }
+    nav.tabs {
+      display: flex;
+      gap: 6px;
+      background: var(--surface);
+      padding: 4px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+    nav.tabs button {
+      background: transparent;
+      color: var(--muted);
+      border: none;
+      padding: 7px 14px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    nav.tabs button.active {
+      background: var(--accent);
+      color: #fff;
+    }
+    main {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 22px 20px 60px;
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      margin-bottom: 16px;
+    }
+    .card h2, .card h3 {
+      margin-top: 0;
+      margin-bottom: 10px;
+      font-size: 15px;
+    }
+    .presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .preset-btn {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 11px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .preset-btn:hover { border-color: var(--accent); color: var(--accent-hover); }
+    textarea, input[type="text"], input[type="number"], select {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 10px 12px;
+      font-family: var(--sans);
+      font-size: 14px;
+    }
+    textarea:focus, input:focus, select:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    textarea { min-height: 104px; resize: vertical; }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .control-group {
+      display: flex;
+      gap: 12px;
+      align-items: flex-end;
+      flex-wrap: wrap;
+    }
+    label.field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .btn {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 9px;
+      padding: 10px 18px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .btn:hover:not(:disabled) { background: var(--accent-hover); }
+    .btn:disabled { opacity: 0.6; cursor: wait; }
+    .btn-secondary {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-secondary:hover { border-color: var(--accent); }
+    .char-meta { font-size: 12px; color: var(--muted); margin-top: 5px; }
+    .alert {
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+      font-size: 13px;
+      border: 1px solid transparent;
+    }
+    .alert.err { background: var(--red-bg); border-color: rgba(244, 63, 94, 0.4); color: #fecdd3; }
+    .alert.warn { background: var(--amber-bg); border-color: rgba(245, 158, 11, 0.4); color: #fde68a; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .kpi .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi .val { font-size: 18px; font-weight: 700; margin-top: 3px; font-family: var(--mono); }
+    .section-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 18px 0 10px;
+      gap: 8px;
+    }
+    .section-hdr h3 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .badge.green { background: var(--green-bg); color: #86efac; }
+    .badge.red { background: var(--red-bg); color: #fda4af; }
+    .badge.amber { background: var(--amber-bg); color: #fcd34d; }
+    .badge.blue { background: rgba(99, 132, 255, 0.18); color: #bfdbfe; }
+    .item-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--accent);
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin-bottom: 10px;
+    }
+    .item-card.plan { border-left-color: var(--green); }
+    .item-card.blocked { border-left-color: var(--red); }
+    .item-card.question { border-left-color: var(--amber); }
+    .item-title { font-weight: 700; font-size: 14px; margin-bottom: 5px; }
+    .item-sub { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+    .cite {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 11px;
+      margin-top: 6px;
+      font-size: 12px;
+    }
+    .cite-src {
+      font-family: var(--mono);
+      color: #a5b4fc;
+      font-weight: 600;
+      margin-bottom: 3px;
+    }
+    .cite-quote {
+      color: #dce4f7;
+      font-style: italic;
+    }
+    pre.json-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 12px;
+      max-height: 440px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      color: var(--muted);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .mono { font-family: var(--mono); font-size: 12px; }
+    .search-row {
+      display: grid;
+      grid-template-columns: 1fr 160px auto;
+      gap: 10px;
+      align-items: center;
+    }
+    @media (max-width: 720px) {
+      .search-row { grid-template-columns: 1fr; }
+    }
+    .history-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .history-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 11px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .history-item:hover { border-color: var(--accent); }
+    .muted { color: var(--muted); }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo">CP</div>
+      <div>
+        <h1>SEBI &amp; NSE Compliance Planner</h1>
+        <small>Grounded Citation Pipeline · Hybrid Status-Aware RAG · Budget &amp; Rate-Limit Control</small>
+      </div>
+    </div>
+    <div class="header-right">
+      <span class="pill" id="ready-pill"><span class="dot" id="ready-dot"></span><span id="ready-text">Checking readiness…</span></span>
+      <nav class="tabs" role="tablist">
+        <button class="active" data-tab="planner">Planner</button>
+        <button data-tab="corpus">Corpus &amp; Search</button>
+        <button data-tab="ops">Models &amp; Budget</button>
+      </nav>
+      <a class="pill" href="/docs" target="_blank" rel="noopener">Swagger /docs ↗</a>
+    </div>
+  </header>
+
+  <main>
+    <!-- TAB 1: PLANNER -->
+    <section id="tab-planner" class="tab-panel active">
+      <div class="card">
+        <h2>Ask a Compliance Question or Business Scenario</h2>
+        <div class="presets">
+          <button type="button" class="preset-btn" data-preset="retail">Preset: Retail Algo API (OAuth, Static IP, 12 ops)</button>
+          <button type="button" class="preset-btn" data-preset="broker">Preset: Broker Static IP Hosting &amp; Market/IOC Orders</button>
+          <button type="button" class="preset-btn" data-preset="ra">Preset: Research Analyst (Telegram, Trading Window, NISM)</button>
+          <button type="button" class="preset-btn" data-preset="corrigendum">Preset: Retail Dynamic IP Exemption &amp; Static IP Scope</button>
+        </div>
+
+        <textarea id="scenario-input" placeholder="Describe the trading setup, broker/algo provider architecture, API authentication, order types, or research analyst workflow (min 20 chars)..."></textarea>
+        <div class="char-meta"><span id="char-count">0</span> / 4000 characters</div>
+
+        <div class="controls">
+          <div class="control-group">
+            <label class="field">
+              Max Cost Cap (USD, optional)
+              <input type="number" id="max-cost-input" step="0.005" min="0.001" placeholder="default cap" style="width: 140px;" />
+            </label>
+          </div>
+          <div class="control-group">
+            <button type="button" id="run-plan-btn" class="btn">Generate Compliance Plan</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="plan-error" class="alert err hidden"></div>
+
+      <div id="plan-results" class="hidden">
+        <div class="kpi-grid" id="plan-kpis"></div>
+
+        <div style="display:flex; gap:8px; justify-content:flex-end; margin-bottom:10px;">
+          <button type="button" class="btn-secondary" id="copy-json-btn">Copy Response JSON</button>
+          <button type="button" class="btn-secondary" id="toggle-raw-btn">Show Raw JSON</button>
+        </div>
+
+        <pre id="raw-json-box" class="json-box hidden"></pre>
+
+        <div class="section-hdr">
+          <h3>Actionable Compliance Plan <span class="badge green" id="plan-count">0</span></h3>
+        </div>
+        <div id="plan-list"></div>
+
+        <div class="section-hdr">
+          <h3>Not Allowed / Restricted Actions <span class="badge red" id="not-allowed-count">0</span></h3>
+        </div>
+        <div id="not-allowed-list"></div>
+
+        <div class="section-hdr">
+          <h3>Open Questions / Regulatory Gaps <span class="badge amber" id="questions-count">0</span></h3>
+        </div>
+        <div id="questions-list"></div>
+      </div>
+
+      <div class="card" id="history-card" style="display:none;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <h3 style="margin:0;">Recent Local Runs (Cached in Browser)</h3>
+          <button type="button" class="btn-secondary" id="clear-history-btn">Clear</button>
+        </div>
+        <div class="history-list" id="history-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: CORPUS & SEARCH -->
+    <section id="tab-corpus" class="tab-panel">
+      <div class="card">
+        <h2>Hybrid Regulatory Search (Zero LLM Cost)</h2>
+        <div class="search-row">
+          <input type="text" id="search-input" placeholder="Search circulars, e.g. OAuth authentication static IP, black box algo, Regulation 16..." />
+          <select id="search-family">
+            <option value="">All families</option>
+            <option value="algo">Retail Algo (algo)</option>
+            <option value="nnf">Broker / NNF (nnf)</option>
+            <option value="ra">Research Analyst (ra)</option>
+          </select>
+          <button type="button" class="btn" id="search-btn">Search Corpus</button>
+        </div>
+        <div id="search-notes" style="margin-top:10px;"></div>
+        <div id="search-results" style="margin-top:12px;"></div>
+      </div>
+
+      <div class="card">
+        <h2>Indexed Regulatory Corpus (<span id="doc-total">0</span> Documents)</h2>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Doc</th>
+                <th>Filename</th>
+                <th>Status</th>
+                <th>Pages</th>
+                <th>Chunks</th>
+                <th>Families</th>
+                <th>Currency Links</th>
+              </tr>
+            </thead>
+            <tbody id="corpus-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: MODELS & BUDGET -->
+    <section id="tab-ops" class="tab-panel">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <h2 style="margin:0;">Global Spend &amp; Budget Ledger</h2>
+          <button type="button" class="btn-secondary" id="refresh-ops-btn">Refresh Live Data</button>
+        </div>
+        <div class="kpi-grid" id="usage-kpis"></div>
+        <h3>Per-Model Usage</h3>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Model ID</th>
+                <th>Calls</th>
+                <th>Input Tokens</th>
+                <th>Output Tokens</th>
+                <th>Cost (USD)</th>
+              </tr>
+            </thead>
+            <tbody id="usage-model-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Pipeline Step Assignments</h2>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Step</th>
+                <th>Primary Model</th>
+                <th>Fallback Chain</th>
+              </tr>
+            </thead>
+            <tbody id="steps-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Configured Active Models</h2>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>API</th>
+                <th>Upstream Model</th>
+                <th>Price / 1M (In / Out)</th>
+                <th>Limits (RPM / TPM)</th>
+                <th>Format</th>
+              </tr>
+            </thead>
+            <tbody id="models-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const PRESETS = {
+      retail: "A retail investor wants to run a self-coded Python trading bot via broker APIs from a dynamic home broadband IP using an API secret key, and also subscribe to a third-party vendor's black-box signal strategy at 12 orders per second.",
+      broker: "A stock broker plans to let retail clients host algorithmic strategies on client-owned cloud servers with multiple static IPs, place algorithmic Market and IOC orders directly without broker risk checks, and skip tagging API orders with an Exchange Algo ID.",
+      ra: "An individual wants to publish daily buy/sell equity research reports to paid subscribers on Telegram while trading the same recommended stocks in a personal account two days before publishing, without NISM certification or SEBI RA registration.",
+      corrigendum: "Which retail algorithmic traders are exempt from static IP requirements under NSE clarifications, and how does the September 2025 corrigendum affect static IP rules?"
+    };
+
+    const HISTORY_KEY = "compliance_planner_history_v1";
+    let lastPlanResponse = null;
+
+    function esc(v) {
+      return String(v ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function statusBadge(status) {
+      if (status === "in_force") return '<span class="badge green">in_force</span>';
+      if (status === "replaced") return '<span class="badge red">replaced</span>';
+      return '<span class="badge amber">' + esc(status) + '</span>';
+    }
+
+    // Tab switching
+    document.querySelectorAll("nav.tabs button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("nav.tabs button").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+        if (btn.dataset.tab === "corpus") loadCorpus();
+        if (btn.dataset.tab === "ops") loadOps();
+      });
+    });
+
+    // Scenario input & presets
+    const scenarioInput = document.getElementById("scenario-input");
+    const charCount = document.getElementById("char-count");
+    scenarioInput.value = PRESETS.retail;
+    charCount.textContent = String(scenarioInput.value.length);
+    scenarioInput.addEventListener("input", () => {
+      charCount.textContent = String(scenarioInput.value.length);
+    });
+    document.querySelectorAll(".preset-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        scenarioInput.value = PRESETS[btn.dataset.preset] || "";
+        charCount.textContent = String(scenarioInput.value.length);
+      });
+    });
+
+    // Readiness check
+    async function refreshReady() {
+      const dot = document.getElementById("ready-dot");
+      const text = document.getElementById("ready-text");
+      try {
+        const res = await fetch("/readyz");
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          dot.className = "dot ok";
+          text.textContent = `Ready · ${data.chunks} chunks · ${data.active_models.length} models`;
+        } else {
+          dot.className = "dot err";
+          text.textContent = data?.error?.message || "Not Ready";
+        }
+      } catch (err) {
+        dot.className = "dot err";
+        text.textContent = "Server unreachable";
+      }
+    }
+
+    // Render citations
+    function renderCitations(citations) {
+      if (!citations || !citations.length) return '<div class="muted" style="font-size:12px;">No citations</div>';
+      return citations.map((c) => `
+        <div class="cite">
+          <div class="cite-src">${esc(c.document)} · Page ${esc(c.page)}</div>
+          <div class="cite-quote">"${esc(c.quote)}"</div>
+        </div>
+      `).join("");
+    }
+
+    function renderPlanResponse(data) {
+      lastPlanResponse = data;
+      document.getElementById("plan-results").classList.remove("hidden");
+      document.getElementById("raw-json-box").textContent = JSON.stringify(data, null, 2);
+
+      const u = data.usage || {};
+      const modelsStr = (u.models || []).map((m) => `${m.step}: ${m.model}`).join(" | ");
+      document.getElementById("plan-kpis").innerHTML = `
+        <div class="kpi"><div class="label">Request Cost</div><div class="val">$${Number(u.cost_usd || 0).toFixed(6)}</div></div>
+        <div class="kpi"><div class="label">Tokens (In / Out)</div><div class="val">${esc(u.input_tokens)} / ${esc(u.output_tokens)}</div></div>
+        <div class="kpi"><div class="label">Latency</div><div class="val">${(Number(u.latency_ms || 0) / 1000).toFixed(2)}s</div></div>
+        <div class="kpi"><div class="label">Step Models</div><div class="val" style="font-size:12px;">${esc(modelsStr || "-")}</div></div>
+      `;
+
+      const plan = data.plan || [];
+      document.getElementById("plan-count").textContent = String(plan.length);
+      document.getElementById("plan-list").innerHTML = plan.length
+        ? plan.map((item) => `
+          <div class="item-card plan">
+            <div class="item-title">${esc(item.step)}</div>
+            <div class="item-sub">${esc(item.why)}</div>
+            ${renderCitations(item.citations)}
+          </div>
+        `).join("")
+        : '<div class="muted">No plan steps returned.</div>';
+
+      const notAllowed = data.not_allowed || [];
+      document.getElementById("not-allowed-count").textContent = String(notAllowed.length);
+      document.getElementById("not-allowed-list").innerHTML = notAllowed.length
+        ? notAllowed.map((item) => `
+          <div class="item-card blocked">
+            <div class="item-title">Prohibited: ${esc(item.what)}</div>
+            <div class="item-sub"><strong>Compliant alternative:</strong> ${esc(item.alternative)}</div>
+            ${renderCitations(item.citations)}
+          </div>
+        `).join("")
+        : '<div class="muted">No explicitly prohibited actions identified.</div>';
+
+      const questions = data.open_questions || [];
+      document.getElementById("questions-count").textContent = String(questions.length);
+      document.getElementById("questions-list").innerHTML = questions.length
+        ? questions.map((item) => `
+          <div class="item-card question">
+            <div class="item-title">${esc(item.question)}</div>
+            <div class="item-sub">${esc(item.why_unclear)}</div>
+          </div>
+        `).join("")
+        : '<div class="muted">No open questions.</div>';
+    }
+
+    // History persistence in browser localStorage
+    function saveHistory(scenario, response) {
+      try {
+        const prev = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+        const next = [{ scenario, response, ts: new Date().toLocaleTimeString() }, ...prev].slice(0, 6);
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+        renderHistory();
+      } catch (_) {}
+    }
+
+    function renderHistory() {
+      const card = document.getElementById("history-card");
+      const list = document.getElementById("history-list");
+      let items = [];
+      try { items = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]"); } catch (_) {}
+      if (!items.length) {
+        card.style.display = "none";
+        return;
+      }
+      card.style.display = "block";
+      list.innerHTML = items.map((entry, idx) => `
+        <div class="history-item" data-idx="${idx}">
+          <span>${esc(entry.scenario.slice(0, 110))}${entry.scenario.length > 110 ? "…" : ""}</span>
+          <span class="mono muted">${esc(entry.ts)} · $${Number(entry.response?.usage?.cost_usd || 0).toFixed(4)}</span>
+        </div>
+      `).join("");
+      list.querySelectorAll(".history-item").forEach((el) => {
+        el.addEventListener("click", () => {
+          const item = items[Number(el.dataset.idx)];
+          if (!item) return;
+          scenarioInput.value = item.scenario;
+          charCount.textContent = String(item.scenario.length);
+          renderPlanResponse(item.response);
+        });
+      });
+    }
+
+    document.getElementById("clear-history-btn").addEventListener("click", () => {
+      localStorage.removeItem(HISTORY_KEY);
+      renderHistory();
+    });
+
+    // Submit POST /v1/plan
+    document.getElementById("run-plan-btn").addEventListener("click", async () => {
+      const btn = document.getElementById("run-plan-btn");
+      const errBox = document.getElementById("plan-error");
+      errBox.classList.add("hidden");
+
+      const scenario = scenarioInput.value.trim();
+      if (scenario.length < 20) {
+        errBox.textContent = "Scenario must be at least 20 characters.";
+        errBox.classList.remove("hidden");
+        return;
+      }
+
+      const payload = { scenario };
+      const maxCostRaw = document.getElementById("max-cost-input").value.trim();
+      if (maxCostRaw) payload.max_cost_usd = Number(maxCostRaw);
+
+      btn.disabled = true;
+      const started = performance.now();
+      const timer = setInterval(() => {
+        const secs = ((performance.now() - started) / 1000).toFixed(1);
+        btn.textContent = `Running pipeline… (${secs}s)`;
+      }, 200);
+
+      try {
+        const res = await fetch("/v1/plan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          const e = data?.error || {};
+          errBox.textContent = `${e.type || "error"} (${res.status}): ${e.message || JSON.stringify(data)}`;
+          errBox.classList.remove("hidden");
+          return;
+        }
+        renderPlanResponse(data);
+        saveHistory(scenario, data);
+        loadOps();
+      } catch (err) {
+        errBox.textContent = "Network error: " + String(err);
+        errBox.classList.remove("hidden");
+      } finally {
+        clearInterval(timer);
+        btn.disabled = false;
+        btn.textContent = "Generate Compliance Plan";
+      }
+    });
+
+    document.getElementById("toggle-raw-btn").addEventListener("click", () => {
+      const box = document.getElementById("raw-json-box");
+      const btn = document.getElementById("toggle-raw-btn");
+      const hidden = box.classList.toggle("hidden");
+      btn.textContent = hidden ? "Show Raw JSON" : "Hide Raw JSON";
+    });
+
+    document.getElementById("copy-json-btn").addEventListener("click", async () => {
+      if (!lastPlanResponse) return;
+      try {
+        await navigator.clipboard.writeText(JSON.stringify(lastPlanResponse, null, 2));
+        const btn = document.getElementById("copy-json-btn");
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = "Copy Response JSON"; }, 1500);
+      } catch (_) {}
+    });
+
+    // Corpus & Search tab
+    let corpusLoaded = false;
+    async function loadCorpus() {
+      if (corpusLoaded) return;
+      try {
+        const res = await fetch("/v1/corpus");
+        const data = await res.json();
+        const docs = data.documents || [];
+        document.getElementById("doc-total").textContent = String(docs.length);
+        document.getElementById("corpus-tbody").innerHTML = docs.map((d) => {
+          const links = [
+            d.replaced_by?.length ? `replaced_by: ${d.replaced_by.join(",")}` : "",
+            d.amended_by?.length ? `amended_by: ${d.amended_by.join(",")}` : "",
+            d.clarified_by?.length ? `clarified_by: ${d.clarified_by.join(",")}` : ""
+          ].filter(Boolean).join(" · ");
+          return `
+            <tr>
+              <td class="mono">${esc(d.doc_id)}</td>
+              <td class="mono">${esc(d.filename)}</td>
+              <td>${statusBadge(d.status)}</td>
+              <td class="mono">${esc(d.pages)}</td>
+              <td class="mono">${esc(d.chunks)}</td>
+              <td>${(d.families || []).map((f) => `<span class="badge blue">${esc(f)}</span>`).join(" ")}</td>
+              <td class="mono muted">${esc(links || "—")}</td>
+            </tr>
+          `;
+        }).join("");
+        corpusLoaded = true;
+      } catch (err) {
+        document.getElementById("corpus-tbody").innerHTML = `<tr><td colspan="7">Failed to load corpus: ${esc(err)}</td></tr>`;
+      }
+    }
+
+    async function runSearch() {
+      const q = document.getElementById("search-input").value.trim();
+      const family = document.getElementById("search-family").value;
+      const notesEl = document.getElementById("search-notes");
+      const outEl = document.getElementById("search-results");
+      if (q.length < 2) {
+        notesEl.innerHTML = '<div class="alert warn">Enter at least 2 characters to search.</div>';
+        return;
+      }
+      notesEl.innerHTML = '<span class="muted">Searching hybrid BM25 + dense vector index…</span>';
+      try {
+        const params = new URLSearchParams({ q });
+        if (family) params.set("family", family);
+        const res = await fetch("/v1/search?" + params.toString());
+        const data = await res.json();
+        if (!res.ok) {
+          notesEl.innerHTML = `<div class="alert err">${esc(data?.error?.message || "Search error")}</div>`;
+          return;
+        }
+        const notes = [...(data.override_notes || []), ...(data.missing_notes || [])];
+        notesEl.innerHTML = notes.map((n) => `<div class="alert warn">${esc(n)}</div>`).join("");
+        const chunks = data.chunks || [];
+        outEl.innerHTML = chunks.length
+          ? chunks.map((ch) => `
+            <div class="item-card">
+              <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+                <span class="mono" style="color:#a5b4fc; font-weight:700;">${esc(ch.chunk_id)} · ${esc(ch.filename)} · p.${esc(ch.page)}</span>
+                <span>${statusBadge(ch.status)} ${ch.is_table ? '<span class="badge blue">table</span>' : ''} <span class="badge blue">${esc(ch.tokens)} tok</span></span>
+              </div>
+              ${ch.section_path?.length ? `<div class="muted" style="font-size:12px; margin-bottom:5px;">Section: ${esc(ch.section_path.join(" > "))}</div>` : ""}
+              <div style="font-size:13px; white-space:pre-wrap;">${esc(ch.text)}</div>
+            </div>
+          `).join("")
+          : '<div class="muted">No matching chunks found.</div>';
+      } catch (err) {
+        notesEl.innerHTML = `<div class="alert err">${esc(err)}</div>`;
+      }
+    }
+
+    document.getElementById("search-btn").addEventListener("click", runSearch);
+    document.getElementById("search-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") runSearch();
+    });
+
+    // Models & Budget tab
+    async function loadOps() {
+      try {
+        const [cfgRes, usageRes] = await Promise.all([fetch("/v1/config"), fetch("/v1/usage")]);
+        const cfg = await cfgRes.json();
+        const usage = await usageRes.json();
+
+        document.getElementById("usage-kpis").innerHTML = `
+          <div class="kpi"><div class="label">Total Budget</div><div class="val">$${Number(usage.budget_usd || 0).toFixed(2)}</div></div>
+          <div class="kpi"><div class="label">Spent</div><div class="val">$${Number(usage.spent_usd || 0).toFixed(6)}</div></div>
+          <div class="kpi"><div class="label">Reserved</div><div class="val">$${Number(usage.reserved_usd || 0).toFixed(6)}</div></div>
+          <div class="kpi"><div class="label">Remaining</div><div class="val">$${Number(usage.remaining_usd || 0).toFixed(4)}</div></div>
+        `;
+
+        const perModel = usage.per_model || {};
+        const pmRows = Object.entries(perModel);
+        document.getElementById("usage-model-tbody").innerHTML = pmRows.length
+          ? pmRows.map(([mid, stat]) => `
+            <tr>
+              <td class="mono">${esc(mid)}</td>
+              <td class="mono">${esc(stat.calls)}</td>
+              <td class="mono">${esc(stat.input_tokens)}</td>
+              <td class="mono">${esc(stat.output_tokens)}</td>
+              <td class="mono">$${Number(stat.cost_usd || 0).toFixed(6)}</td>
+            </tr>
+          `).join("")
+          : '<tr><td colspan="5" class="muted">No LLM calls recorded yet.</td></tr>';
+
+        const steps = cfg.steps || {};
+        document.getElementById("steps-tbody").innerHTML = Object.entries(steps).map(([step, sc]) => `
+          <tr>
+            <td class="mono">${esc(step)}</td>
+            <td class="mono"><strong>${esc(sc.model)}</strong></td>
+            <td class="mono muted">${esc((sc.fallbacks || []).join(" → ") || "—")}</td>
+          </tr>
+        `).join("");
+
+        const models = cfg.models || [];
+        document.getElementById("models-tbody").innerHTML = models.map((m) => `
+          <tr>
+            <td class="mono"><strong>${esc(m.id)}</strong></td>
+            <td class="mono">${esc(m.api)}</td>
+            <td class="mono">${esc(m.model)}</td>
+            <td class="mono">$${esc(m.price_per_million_tokens?.input)} / $${esc(m.price_per_million_tokens?.output)}</td>
+            <td class="mono">${esc(m.limits?.requests_per_minute)} rpm / ${esc(m.limits?.tokens_per_minute)} tpm</td>
+            <td class="mono">${esc(m.response_format)}</td>
+          </tr>
+        `).join("");
+      } catch (err) {
+        document.getElementById("usage-kpis").innerHTML = `<div class="alert err">Failed to load telemetry: ${esc(err)}</div>`;
+      }
+    }
+
+    document.getElementById("refresh-ops-btn").addEventListener("click", loadOps);
+
+    refreshReady();
+    renderHistory();
+  </script>
+</body>
+</html>

@@ -12,3 +12,11 @@ def test_healthz() -> None:
     resp = client.get("/healthz")
     assert resp.status_code == 200
     assert resp.json() == {"ok": True}
+
+
+def test_ui_root_returns_html() -> None:
+    client = TestClient(app)
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert "text/html" in resp.headers.get("content-type", "")
+    assert "SEBI &amp; NSE Compliance Planner" in resp.text
