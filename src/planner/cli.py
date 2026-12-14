@@ -126,10 +126,109 @@ def eval_cmd(
     combo: str = typer.Option("selected", help="Model combo ('selected' or JSON)"),
     concurrency: int = typer.Option(4, help="Max concurrent evaluations"),
     label: str = typer.Option("dev", help="Output report label"),
+    scenarios: str = typer.Option("eval/scenarios.jsonl", help="Path to eval JSONL"),
+    split: str = typer.Option("all", help="Split filter: all | dev | holdout"),
+    no_cache: bool = typer.Option(
+        False, "--no-cache", help="Bypass LLM cache for wall-clock timing"
+    ),
 ) -> None:
     """Run evaluation suite against scenarios."""
-    typer.echo(f"eval ({combo}, concurrency={concurrency}, label={label}): Gate G8")
-    raise typer.Exit(code=1)
+    import asyncio
+    import json
+    from pathlib import Path
+
+    import httpx
+    from rich.console import Console
+    from rich.table import Table
+
+    from planner.evals.runner import run_evaluation
+    from planner.llm.budget import BudgetLedger
+    from planner.llm.cache import LLMCache
+    from planner.llm.config import (
+        SelectedStepConfig,
+        load_models_config,
+        resolve_selected_steps,
+    )
+    from planner.llm.router import LLMRouter
+    from planner.retrieve import load_retrieval_index
+    from planner.settings import get_settings
+
+    settings = get_settings()
+    console = Console()
+    runtime = load_models_config(settings.models_config)
+    if not runtime.active_models or runtime.judge_model_id is None:
+        console.print("[red]No active models configured with API keys.[/red]")
+        raise typer.Exit(code=1)
+
+    if combo == "selected":
+        steps_cfg = resolve_selected_steps(runtime, settings.selected_config)
+    else:
+        raw_combo = json.loads(combo)
+        steps_cfg = {
+            k: SelectedStepConfig(model=str(v))
+            for k, v in raw_combo.items()
+        }
+
+    index = load_retrieval_index(settings.index_dir, settings.status_config)
+    ledger = BudgetLedger(settings.state_dir / "eval_ledger.db", settings.total_budget_usd)
+    cache = LLMCache(settings.state_dir / "cache.db") if settings.cache_enabled else None
+
+    async def _run() -> object:
+        async with httpx.AsyncClient() as client:
+            router = LLMRouter(
+                models=runtime.active_models,
+                client=client,
+                ledger=ledger,
+                cache=cache,
+                headroom=settings.limit_headroom,
+                max_attempts_per_model=settings.llm_max_attempts_per_model,
+                cache_enabled=settings.cache_enabled,
+            )
+            return await run_evaluation(
+                scenarios_path=Path(scenarios),
+                index=index,
+                router=router,
+                steps_cfg=steps_cfg,
+                judge_model_id=runtime.judge_model_id or "",
+                concurrency=concurrency,
+                label=label,
+                split=split,  # type: ignore[arg-type]
+                bypass_cache=no_cache,
+            )
+
+    try:
+        out = asyncio.run(_run())
+    finally:
+        if cache is not None:
+            cache.close()
+        ledger.close()
+
+    from planner.evals.runner import EvalRunOutput
+
+    assert isinstance(out, EvalRunOutput)
+    table = Table(title=f"Evaluation Summary ({label})")
+    table.add_column("Split")
+    table.add_column("N", justify="right")
+    table.add_column("Accuracy", justify="right")
+    table.add_column("Halluc Rate", justify="right")
+    table.add_column("Pre-Verify Hal", justify="right")
+    table.add_column("Quality", justify="right")
+    table.add_column("Cost/Ans ($)", justify="right")
+    table.add_column("p50/p95 (ms)", justify="right")
+
+    for name, agg in [("overall", out.overall), ("dev", out.dev), ("holdout", out.holdout)]:
+        table.add_row(
+            name,
+            str(agg.n_scenarios),
+            f"{agg.accuracy:.3f}",
+            f"{agg.hallucination_rate:.3f}",
+            f"{agg.pre_verify_hallucination_rate:.3f}",
+            f"{agg.quality:.3f}",
+            f"{agg.cost_per_answer_usd:.5f}",
+            f"{agg.p50_latency_ms:.0f}/{agg.p95_latency_ms:.0f}",
+        )
+    console.print(table)
+    console.print(f"Wrote {out.csv_path} and {out.json_path}")
 
 
 @app.command()
