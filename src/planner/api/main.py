@@ -1,13 +1,188 @@
-"""FastAPI application entrypoint."""
+"""FastAPI application entrypoint, middleware, and endpoints."""
 
 from __future__ import annotations
 
-from fastapi import FastAPI
+import asyncio
+import time
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from typing import Any
 
-app = FastAPI(title="Compliance Planner", version="0.1.0")
+import httpx
+from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse
+
+from planner.api.deps import AppContainer, build_container
+from planner.api.errors import (
+    OverloadedError,
+    ServiceNotReadyError,
+    error_body,
+    register_exception_handlers,
+    serialize_safe_model,
+)
+from planner.llm.budget import BudgetExceeded, micro_to_usd, usd_to_micro
+from planner.pipeline.context import RequestContext
+from planner.pipeline.run import run_plan_pipeline
+from planner.retrieve import RetrievalIndex
+from planner.schemas import PlanRequest, PlanResponse
+from planner.settings import Settings, get_settings
+
+SEMAPHORE_WAIT_TIMEOUT_S = 5.0
 
 
-@app.get("/healthz")
-async def healthz() -> dict[str, bool]:
-    """Liveness probe."""
-    return {"ok": True}
+def create_app(
+    settings: Settings | None = None,
+    http_client: httpx.AsyncClient | None = None,
+    index_override: RetrievalIndex | None = None,
+) -> FastAPI:
+    """Create configured FastAPI app (supports test overrides without global mutation)."""
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        cfg = settings or get_settings()
+        container = build_container(
+            settings=cfg,
+            http_client=http_client,
+            index_override=index_override,
+        )
+        application.state.container = container
+        try:
+            yield
+        finally:
+            await container.close()
+
+    application = FastAPI(title="Compliance Planner", version="0.1.0", lifespan=lifespan)
+    register_exception_handlers(application)
+
+    @application.middleware("http")
+    async def request_id_middleware(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        req_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+        request.state.request_id = req_id
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = req_id
+        return response
+
+    @application.get("/healthz")
+    async def healthz() -> dict[str, bool]:
+        """Liveness probe."""
+        return {"ok": True}
+
+    @application.get("/readyz")
+    async def readyz(request: Request) -> Response:
+        """Readiness probe verifying index + active model availability."""
+        container: AppContainer = request.app.state.container
+        ok, reason = container.is_ready()
+        if not ok:
+            return JSONResponse(
+                status_code=503,
+                content=error_body("service_unavailable", reason),
+            )
+        assert container.index is not None
+        assert container.models_runtime is not None
+        return JSONResponse(
+            status_code=200,
+            content={
+                "ok": True,
+                "chunks": len(container.index.chunks),
+                "active_models": list(container.models_runtime.active_models.keys()),
+                "steps": {
+                    step: {"model": sc.model, "fallbacks": sc.fallbacks}
+                    for step, sc in container.selected_steps.items()
+                },
+            },
+        )
+
+    @application.get("/v1/usage")
+    async def usage(request: Request) -> dict[str, Any]:
+        """Return cumulative spend, reserved budget, remaining budget, and per-model breakdown."""
+        container: AppContainer = request.app.state.container
+        snap = await container.ledger.snapshot()
+        return {
+            **snap,
+            "per_model": container.ledger.per_model_usage(),
+        }
+
+    @application.get("/v1/config")
+    async def config_info(request: Request) -> dict[str, Any]:
+        """Return active models (never secrets) and resolved step assignments."""
+        container: AppContainer = request.app.state.container
+        if container.models_runtime is None:
+            return {"models": [], "steps": {}}
+        return {
+            "models": [
+                serialize_safe_model(m)
+                for m in container.models_runtime.active_models.values()
+            ],
+            "skipped_models": container.models_runtime.skipped_models,
+            "steps": {
+                step: {"model": sc.model, "fallbacks": sc.fallbacks}
+                for step, sc in container.selected_steps.items()
+            },
+            "judge_model": container.models_runtime.judge_model_id,
+        }
+
+    @application.post("/v1/plan", response_model=PlanResponse)
+    async def create_plan(body: PlanRequest, request: Request) -> PlanResponse:
+        """Generate a grounded SEBI/NSE compliance plan for a business scenario."""
+        container: AppContainer = request.app.state.container
+        ok, reason = container.is_ready()
+        if not ok:
+            raise ServiceNotReadyError(reason)
+        assert container.index is not None
+        assert container.router is not None
+
+        effective_cap_usd = container.settings.max_cost_per_request_usd
+        if body.max_cost_usd is not None:
+            effective_cap_usd = min(body.max_cost_usd, effective_cap_usd)
+
+        # Up-front cost and global budget checks before any LLM call
+        snap = await container.ledger.snapshot()
+        min_needed_micro = container.min_pipeline_cost_micro()
+        if container.ledger.global_spent_micro >= container.ledger.total_budget_micro:
+            raise BudgetExceeded(
+                scope="total",
+                cap_usd=snap["budget_usd"],
+                needed_usd=micro_to_usd(min_needed_micro),
+            )
+        if min_needed_micro > usd_to_micro(effective_cap_usd):
+            raise BudgetExceeded(
+                scope="request",
+                cap_usd=effective_cap_usd,
+                needed_usd=micro_to_usd(min_needed_micro),
+            )
+
+        req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+        ctx = RequestContext.create(
+            request_id=req_id,
+            cap_usd=effective_cap_usd,
+            timeout_s=container.settings.request_timeout_s,
+            clock=time.monotonic(),
+        )
+
+        try:
+            await asyncio.wait_for(
+                container.semaphore.acquire(), timeout=SEMAPHORE_WAIT_TIMEOUT_S
+            )
+        except TimeoutError as exc:
+            raise OverloadedError() from exc
+
+        try:
+            result = await run_plan_pipeline(
+                scenario=body.scenario,
+                index=container.index,
+                router=container.router,
+                steps_cfg=container.selected_steps,
+                ctx=ctx,
+            )
+            return result.response
+        finally:
+            container.semaphore.release()
+
+    return application
+
+
+app = create_app()
