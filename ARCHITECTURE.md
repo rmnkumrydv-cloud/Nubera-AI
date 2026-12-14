@@ -907,14 +907,16 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done (evidence required)
 | G7 Observability | — | [x] | `uv run pytest` (27 passed: structlog JSON LLM call fields, sampled LangSmith `trace_block` & error resilience), `ruff` & `mypy` clean; live LangSmith screenshot deferred until `LANGSMITH_API_KEY` is provided |
 | G8 Evaluation | R11 R16 | [x] | `eval/scenarios.jsonl` (24 scenarios: 16 dev + 8 holdout, page-verified); `uv run pytest` (30 passed: dataset mix, must-not-say, metrics CSV/JSON, cache reproducibility), `ruff` & `mypy` clean; `reports/judge_agreement.md` recorded |
 | G9 optimize | R5 | [x] | `optimize` CLI (`profile`, `screen`, cheapest-first `search` with early-stop & budget cap, `report`); `uv run pytest` (31 passed: TPM eligibility, cheapest combo selection, CSV schema, YAML swap adaptation, tight-budget stop), `ruff` & `mypy` clean |
-| G10 Load & failure | R6 R7 R8 | [ ] | |
+| G10 Load & failure | R6 R7 R8 | [x] | `planner loadtest` + `pytest tests/load`: A-25/A-50 (max RPM 9<=30, max TPM 7819<=8000, 0 500s, exact ledger), B-25 (25/25 200 via fallbacks & breakers), cancellation release test; 3 incidents logged in Part D & `reports/load_test.md` |
 | G11 Client library | R10 | [ ] | |
 | G12 Packaging & write-up | R12 R13 R14 R15 R17 | [ ] | |
 
 ### Incident log (feeds write-up point 6)
 | What broke | Cause | Fix | Regression test |
 |---|---|---|---|
-| | | | |
+| `m-slow` did not time out under `httpx.ASGITransport` (G4) | `httpx.ASGITransport` does not enforce socket read timeouts (`httpx.Timeout`) | Wrapped `self._client.post(...)` in `asyncio.wait_for(..., timeout=timeout_s)` in both adapters | `test_router_retries_fallbacks_errors_and_cache` & `test_scenario_b_parallel_faults_recover_via_fallbacks` |
+| 25/50 parallel load returned `502` on healthy models (`Circuit breaker open`) (G10) | `RateLimitWaitExceeded` and `429` set `model_failed=True`, tripping `CircuitBreaker.failure()` after 5 queued waits; also `saw_rate_limit and saw_timeout` both true fell through to `502` | Separated `model_unhealthy` (5xx/timeout/network/schema) from rate-limit throttling, and prioritized `RateLimitedError`/`UpstreamTimeoutError` over generic `502` | `test_scenario_a_parallel_load_respects_limits_and_exact_spend[25/50]` |
+| Cancelled mid-flight requests risk leaking `global_reserved_micro` (G10) | Async task cancellation during `adapter.complete()` must unwind reservations deterministically | Guarded `adapter.complete()` with `except BaseException: await self.ledger.release(...)` | `test_cancelled_request_releases_budget_reservation` |
 
 ### Wrong-answer log (feeds write-up point 5)
 | Scenario | Wrong / invented claim | How caught | Change made |
