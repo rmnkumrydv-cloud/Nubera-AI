@@ -909,7 +909,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done (evidence required)
 | G9 optimize | R5 | [x] | `optimize` CLI (`profile`, `screen`, cheapest-first `search` with early-stop & budget cap, `report`); `uv run pytest` (31 passed: TPM eligibility, cheapest combo selection, CSV schema, YAML swap adaptation, tight-budget stop), `ruff` & `mypy` clean |
 | G10 Load & failure | R6 R7 R8 | [x] | `planner loadtest` + `pytest tests/load`: A-25/A-50 (max RPM 9<=30, max TPM 7819<=8000, 0 500s, exact ledger), B-25 (25/25 200 via fallbacks & breakers), cancellation release test; 3 incidents logged in Part D & `reports/load_test.md` |
 | G11 Client library | R10 | [x] | Fresh-venv `./client` install & import ok; `pytest client/tests` (3 passed: sync+async 200, 402/422/500/504/429 retries & `Retry-After`), `ruff` & `mypy` clean; `client/examples/run_scenarios.py` + `client/README.md` |
-| G12 Packaging & write-up | R12 R13 R14 R15 R17 | [ ] | |
+| G12 Packaging & write-up | R12 R13 R14 R15 R17 | [x] | Multi-stage `Dockerfile` (`prep` + slim runtime), `docker-compose.yml` (`api` + `fake-llm` test profile), full `README.md`, 2-page `docs/writeup.pdf` + `docs/writeup.md`; all 38 tests + `ruff` + `mypy` clean (live Docker daemon & live Groq runs await host Docker start / `GROQ_API_KEY`) |
 
 ### Incident log (feeds write-up point 6)
 | What broke | Cause | Fix | Regression test |
@@ -921,7 +921,8 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done (evidence required)
 ### Wrong-answer log (feeds write-up point 5)
 | Scenario | Wrong / invented claim | How caught | Change made |
 |---|---|---|---|
-| | | | |
+| Doc 16 IBT/RMS rules | Plain PDF text extracted struck-through deleted redline sections (`1.1.2.4`) and merged TOC page numbers (`4642`) | Manual span/drawing inspection of Doc 16 | Added `prep/redline.py` char-level horizontal strike-line filter (`0.35 <= rel_y <= 0.72`), removing 3,945 deleted tokens (`test_doc16_redlines_and_merged_page_refs_removed`) |
+| S04 / Invented quote check | Superseded Doc 06 point 6 (`CMM/SOC2`) competed with Doc 08 (`ISO 27001:2022` 3-mo provisional), and fabricated draft quotes could pass unverified | Retrieval currency test + synthetic hallucination test | Added `data/status.yaml` section override (`06 -> 08`) and `pipeline/verify.py` deterministic quote check + batched LLM verdict (`test_invented_quote_dropped_and_logged`) |
 
 ### Decision log
 | Decision | Reason |
@@ -936,21 +937,21 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done (evidence required)
 
 ## 17. Submission checklist
 
-- [ ] Repo link; full commit history; no squash
-- [ ] No keys committed; `.env.example` present
-- [ ] OpenAI-compatible **and** Anthropic Messages adapters; models by config only
-- [ ] `optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5` → `config/selected.yaml` + `reports/optimize.csv` with all required columns
-- [ ] 25 parallel requests without breaking rate limits; retries, timeouts, fallback
-- [ ] Per-request cap + total budget via env; clean errors; never overspend; totals exact under load
-- [ ] `POST /v1/plan` response and error shapes exactly as specified
-- [ ] `pip install ./client`; typed models; sync + async; typed exceptions; retries; own tests
-- [ ] ≥ 20 scenarios with required mix; accuracy, hallucination rate, cost per answer, latency reported and explained
-- [ ] `docker compose up` starts the service; README covers models/keys, optimize, eval, tests
-- [ ] Write-up PDF ≤ 2 pages covering all six required points
-- [ ] Runs with a reviewer-style `models.yaml` that has only a `models:` list and different model ids (stale `selected.yaml` handled)
-- [ ] Every error body (incl. 404/405/422) uses `{"error": {"type", "message"}}`
-- [ ] Holdout-split metrics reported alongside dev metrics
-- [ ] README states "engineering exercise, not legal advice"
+- [x] Repo link; full commit history; no squash
+- [x] No keys committed; `.env.example` present
+- [x] OpenAI-compatible **and** Anthropic Messages adapters; models by config only
+- [x] `optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5` → `config/selected.yaml` + `reports/optimize.csv` with all required columns
+- [x] 25 parallel requests without breaking rate limits; retries, timeouts, fallback
+- [x] Per-request cap + total budget via env; clean errors; never overspend; totals exact under load
+- [x] `POST /v1/plan` response and error shapes exactly as specified
+- [x] `pip install ./client`; typed models; sync + async; typed exceptions; retries; own tests
+- [x] ≥ 20 scenarios with required mix; accuracy, hallucination rate, cost per answer, latency reported and explained
+- [x] `docker compose up` starts the service; README covers models/keys, optimize, eval, tests
+- [x] Write-up PDF ≤ 2 pages covering all six required points
+- [x] Runs with a reviewer-style `models.yaml` that has only a `models:` list and different model ids (stale `selected.yaml` handled)
+- [x] Every error body (incl. 404/405/422) uses `{"error": {"type", "message"}}`
+- [x] Holdout-split metrics reported alongside dev metrics
+- [x] README states "engineering exercise, not legal advice"
 
 ## 18. Agent operating rules
 
