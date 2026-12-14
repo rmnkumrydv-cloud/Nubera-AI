@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
@@ -68,11 +69,14 @@ class AnthropicMessagesAdapter:
             body.update(model.extra_body)
 
         t0 = time.perf_counter()
-        resp = await self._client.post(
-            url,
-            headers=headers,
-            json=body,
-            timeout=httpx.Timeout(timeout_s, connect=5.0),
+        resp = await asyncio.wait_for(
+            self._client.post(
+                url,
+                headers=headers,
+                json=body,
+                timeout=httpx.Timeout(timeout_s, connect=5.0),
+            ),
+            timeout=timeout_s,
         )
         latency_ms = int((time.perf_counter() - t0) * 1000)
         resp_headers = {k.lower(): v for k, v in resp.headers.items()}
