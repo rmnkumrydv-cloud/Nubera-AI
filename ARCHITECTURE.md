@@ -897,7 +897,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done (evidence required)
 
 | Gate | Covers | Status | Evidence (command + result, or file) |
 |---|---|---|---|
-| G0 Repo & tooling | R12 R14 | [!] | `uv run pytest` (1 passed), `uv run ruff check .` (clean), `uv run mypy src` (0 issues), `docker compose config` valid, `/healthz` -> `{"ok":true}`, 6 commits; blocked on `docker compose up` (Docker Desktop daemon not running) and CI remote push |
+| G0 Repo & tooling | R12 R14 | [x] | `uv run pytest`, `ruff`, `mypy` clean; `docker compose up -d --build` -> `/healthz` `{"ok":true}` & `/readyz` `200` (1349 chunks, LibreOffice `DOCX fallback used: False`); pushed to `origin/main` |
 | G1 Document prep & index | R2 | [x] | `uv run planner prep` (16 docs, 1345 chunks, 3945 Doc-16 redlines removed, 278.86s < 5m); `uv run pytest` (5 passed), `ruff` & `mypy` clean |
 | G2 Status map & retrieval | R3 | [x] | Hand-verified `data/status.yaml` (16 docs, section overrides, missing refs); `uv run pytest` (11 passed, incl. `test_retrieval_p95_under_150ms`), `ruff` & `mypy` clean |
 | G3 Model config & adapters | R4 R17 | [x] | `uv run pytest` (15 passed: OpenAI+Anthropic fake server, Anthropic contract test, R4 swap & R17 reviewer minimal YAML + stale selected), `ruff` & `mypy` clean; `planner llm-ping` CLI ready for live `GROQ_API_KEY` |
