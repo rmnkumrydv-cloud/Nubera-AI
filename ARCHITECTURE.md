@@ -898,7 +898,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done (evidence required)
 | Gate | Covers | Status | Evidence (command + result, or file) |
 |---|---|---|---|
 | G0 Repo & tooling | R12 R14 | [!] | `uv run pytest` (1 passed), `uv run ruff check .` (clean), `uv run mypy src` (0 issues), `docker compose config` valid, `/healthz` -> `{"ok":true}`, 6 commits; blocked on `docker compose up` (Docker Desktop daemon not running) and CI remote push |
-| G1 Document prep & index | R2 | [ ] | |
+| G1 Document prep & index | R2 | [x] | `uv run planner prep` (16 docs, 1345 chunks, 3945 Doc-16 redlines removed, 278.86s < 5m); `uv run pytest` (5 passed), `ruff` & `mypy` clean |
 | G2 Status map & retrieval | R3 | [ ] | |
 | G3 Model config & adapters | R4 R17 | [ ] | |
 | G4 Reliability layer | R6 R7 R8 | [ ] | |
