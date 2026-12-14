@@ -904,7 +904,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done (evidence required)
 | G4 Reliability layer | R6 R7 R8 | [x] | `uv run pytest` (19 passed: 200-call 60s sliding-window limiter, 50-parallel $0.01 micro-USD ledger exactness, breaker, cache, retries/fallbacks), `ruff` & `mypy` clean |
 | G5 Pipeline & prompts | R1 R2 R3 | [x] | `uv run pytest` (22 passed: E1-E3 end-to-end with raw PDF quote check, invented-quote drop, fuzzy >=0.92 recovery), `ruff` & `mypy` clean; `reports/manual_review.md` recorded |
 | G6 Service API | R9 R8 | [x] | `uv run pytest` (24 passed: 200 brief JSON contract, 402 zero-call up-front cap, 422/404/429/502/504 error shapes, `/readyz`, `/v1/usage`, `/v1/config`), `ruff` & `mypy` clean |
-| G7 Observability | — | [ ] | |
+| G7 Observability | — | [x] | `uv run pytest` (27 passed: structlog JSON LLM call fields, sampled LangSmith `trace_block` & error resilience), `ruff` & `mypy` clean; live LangSmith screenshot deferred until `LANGSMITH_API_KEY` is provided |
 | G8 Evaluation | R11 R16 | [ ] | |
 | G9 optimize | R5 | [ ] | |
 | G10 Load & failure | R6 R7 R8 | [ ] | |
