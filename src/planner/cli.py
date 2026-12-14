@@ -238,10 +238,59 @@ def optimize(
     budget_usd: float = typer.Option(5.0, "--budget-usd", help="Max search budget in USD"),
 ) -> None:
     """Search model combinations across pipeline steps and select the cheapest passing config."""
-    typer.echo(
-        f"optimize (eval={eval_path}, min_quality={min_quality}, budget_usd={budget_usd}): Gate G9"
+    import asyncio
+    from pathlib import Path
+
+    from rich.console import Console
+    from rich.table import Table
+
+    from planner.optimize.search import run_optimize
+    from planner.settings import get_settings
+
+    settings = get_settings()
+    console = Console()
+
+    res = asyncio.run(
+        run_optimize(
+            eval_path=Path(eval_path),
+            min_quality=min_quality,
+            budget_usd=budget_usd,
+            settings=settings,
+        )
     )
-    raise typer.Exit(code=1)
+
+    table = Table(title="Optimize Results")
+    table.add_column("ID")
+    table.add_column("Phase")
+    table.add_column("Analyze")
+    table.add_column("Draft")
+    table.add_column("Verify")
+    table.add_column("Quality", justify="right")
+    table.add_column("Cost/Ans", justify="right")
+    table.add_column("Status")
+    for r in res.records:
+        table.add_row(
+            r.combo_id,
+            r.phase,
+            r.analyze,
+            r.draft,
+            r.verify,
+            f"{r.quality:.3f}",
+            f"${r.cost_per_answer_usd:.5f}",
+            r.status,
+        )
+    console.print(table)
+    console.print(
+        f"Selected: {res.selected_combo} | Quality={res.quality:.3f} | "
+        f"Cost/Ans=${res.cost_per_answer_usd:.5f} (ref=${res.reference_cost_per_answer_usd:.5f}) | "
+        f"Search Spend=${res.search_spend_usd:.5f} | meets_bar={res.meets_bar}"
+    )
+    if not res.meets_bar:
+        console.print(
+            f"[red]No combination met min_quality={min_quality}; "
+            f"wrote best candidate to {res.selected_path} with meets_bar=false.[/red]"
+        )
+        raise typer.Exit(code=2)
 
 
 @app.command()
