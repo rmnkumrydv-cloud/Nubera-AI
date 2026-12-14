@@ -1,0 +1,11 @@
+combo_id,analyze,draft,verify,phase,n_scenarios,quality,accuracy,hallucination_rate,cost_per_answer_usd,p50_ms,p95_ms,search_spend_usd,status
+screen-01-ref,groq-llama-70b,groq-llama-70b,groq-llama-70b,screen,6,0.2222,0.2222,0.0,0.001893,23.0,116.0,0.011105,passed
+screen-02-analyze-groq-llama-8b,groq-llama-8b,groq-llama-70b,groq-llama-70b,screen,6,0.2222,0.2222,0.0,0.001711,23.5,25.8,0.011219,passed
+screen-03-analyze-groq-oss-20b,groq-oss-20b,groq-llama-70b,groq-llama-70b,screen,6,0.2222,0.2222,0.0,0.001765,23.5,25.8,0.011655,passed
+screen-04-analyze-groq-oss-120b,groq-oss-120b,groq-llama-70b,groq-llama-70b,screen,6,0.2222,0.2222,0.0,0.001834,25.0,30.0,0.012507,passed
+screen-05-draft-groq-oss-20b,groq-llama-70b,groq-oss-20b,groq-llama-70b,screen,6,0.2222,0.2222,0.0,0.000813,21.5,31.8,0.015331,passed
+screen-06-draft-groq-oss-120b,groq-llama-70b,groq-oss-120b,groq-llama-70b,screen,6,0.2222,0.2222,0.0,0.001258,22.5,33.5,0.020823,passed
+screen-07-verify-groq-llama-8b,groq-llama-70b,groq-llama-70b,groq-llama-8b,screen,6,0.2222,0.2222,0.0,0.001764,26.5,35.0,0.020836,passed
+screen-08-verify-groq-oss-20b,groq-llama-70b,groq-llama-70b,groq-oss-20b,screen,6,0.2222,0.2222,0.0,0.001797,20.0,31.0,0.020882,passed
+screen-09-verify-groq-oss-120b,groq-llama-70b,groq-llama-70b,groq-oss-120b,screen,6,0.2222,0.2222,0.0,0.001841,22.5,31.5,0.020972,passed
+full-001,groq-llama-8b,groq-oss-20b,groq-llama-8b,full,16,0.2708,0.2708,0.0,0.000503,28.5,54.0,0.026281,passed
