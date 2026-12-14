@@ -1,0 +1,429 @@
+"""Central LLM router combining rate limits, budget, retries, fallbacks, breakers, and cache."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any, TypeVar
+
+import httpx
+from pydantic import BaseModel, ValidationError
+
+from planner.llm.adapters import AnthropicMessagesAdapter, OpenAIChatAdapter
+from planner.llm.breaker import CircuitBreaker
+from planner.llm.budget import (
+    BudgetExceeded,
+    BudgetLedger,
+    RequestBudgetState,
+    compute_cost_micro,
+)
+from planner.llm.cache import CachedLLMRecord, LLMCache, make_cache_key
+from planner.llm.config import ModelConfig
+from planner.llm.ratelimit import ModelLimiter, RateLimitWaitExceeded
+from planner.llm.retry import (
+    NON_RETRYABLE_4XX,
+    RETRYABLE_STATUS_CODES,
+    compute_backoff_s,
+    parse_retry_after,
+)
+from planner.llm.tokens import estimate_messages_tokens, parse_json_payload
+from planner.llm.types import LLMHTTPError
+
+logger = logging.getLogger(__name__)
+TModel = TypeVar("TModel", bound=BaseModel)
+
+
+class RateLimitedError(Exception):
+    """Raised when all candidates hit rate limits or limiter deadline."""
+
+    def __init__(self, message: str, retry_after_s: float = 1.0) -> None:
+        super().__init__(message)
+        self.retry_after_s = retry_after_s
+
+
+class UpstreamTimeoutError(Exception):
+    """Raised when all candidate models time out."""
+
+
+class UpstreamProviderError(Exception):
+    """Raised when all candidate models fail due to upstream errors."""
+
+
+@dataclass
+class RoutedCallResult:
+    """Result returned from LLMRouter.call() including cache & cost metadata."""
+
+    text: str
+    parsed: Any
+    model_id: str
+    input_tokens: int
+    output_tokens: int
+    latency_ms: int
+    cost_micro_usd: int
+    cache_hit: bool
+    original_cost_micro_usd: int
+
+
+class LLMRouter:
+    """Owns all upstream LLM calls (limiter, ledger, breaker, retries, fallback, cache)."""
+
+    def __init__(
+        self,
+        models: dict[str, ModelConfig],
+        client: httpx.AsyncClient,
+        ledger: BudgetLedger,
+        cache: LLMCache | None = None,
+        headroom: float = 0.9,
+        max_attempts_per_model: int = 2,
+        cache_enabled: bool = True,
+        clock: Callable[[], float] | None = None,
+        sleep_fn: Callable[[float], Awaitable[None]] | None = None,
+    ) -> None:
+        self.models = models
+        self.client = client
+        self.ledger = ledger
+        self.cache = cache
+        self.max_attempts_per_model = max(1, max_attempts_per_model)
+        self.cache_enabled = cache_enabled and (cache is not None)
+        self._clock = clock or time.monotonic
+        self._sleep = sleep_fn or asyncio.sleep
+
+        self._openai = OpenAIChatAdapter(client)
+        self._anthropic = AnthropicMessagesAdapter(client)
+        self.limiters: dict[str, ModelLimiter] = {
+            mid: ModelLimiter.from_config(cfg, headroom=headroom, clock=clock, sleep_fn=sleep_fn)
+            for mid, cfg in models.items()
+        }
+        self.breakers: dict[str, CircuitBreaker] = {
+            mid: CircuitBreaker(clock=clock) for mid in models
+        }
+
+    def is_eligible(self, model_id: str, step: str, est_input_tokens: int) -> bool:
+        cfg = self.models.get(model_id)
+        limiter = self.limiters.get(model_id)
+        if cfg is None or limiter is None:
+            return False
+        worst_tokens = est_input_tokens + cfg.max_tokens_for_step(step)
+        return limiter.worst_case_fits(worst_tokens)
+
+    def _adapter_for(self, cfg: ModelConfig) -> OpenAIChatAdapter | AnthropicMessagesAdapter:
+        return self._openai if cfg.api == "openai" else self._anthropic
+
+    async def call(
+        self,
+        step: str,
+        messages: list[dict[str, str]],
+        budget_ctx: RequestBudgetState,
+        candidates: list[str],
+        deadline: float,
+        response_model: type[TModel] | None = None,
+        json_schema: dict[str, Any] | None = None,
+        schema_name: str = "response",
+        prompt_version: str = "v1",
+        bypass_cache: bool = False,
+    ) -> RoutedCallResult:
+        """Execute an LLM step with retries, fallback, rate limiting, budget checks, and caching."""
+        last_error: Exception | None = None
+        last_retry_after: float = 1.0
+        saw_timeout = False
+        saw_rate_limit = False
+
+        for model_id in candidates:
+            cfg = self.models.get(model_id)
+            if cfg is None:
+                continue
+            breaker = self.breakers[model_id]
+            limiter = self.limiters[model_id]
+
+            if not breaker.allow_request():
+                continue
+
+            margin = cfg.token_estimate_margin or 1.15
+            est_in = estimate_messages_tokens(messages, margin=margin)
+            max_out = cfg.max_tokens_for_step(step)
+            worst_tokens = est_in + max_out
+
+            if not limiter.worst_case_fits(worst_tokens):
+                logger.warning(
+                    "Skipping (%s, %s): worst-case tokens %d exceed TPM cap %d",
+                    model_id,
+                    step,
+                    worst_tokens,
+                    limiter.tpm_cap,
+                )
+                continue
+
+            cache_key = (
+                make_cache_key(cfg, step, prompt_version, messages, max_out, json_schema)
+                if (self.cache_enabled and not bypass_cache and self.cache is not None)
+                else None
+            )
+
+            # Fast path on cache hit: zero actual spend and zero RPM/TPM consumed
+            if cache_key is not None and self.cache is not None:
+                cached = self.cache.get(cache_key)
+                if cached is not None:
+                    parsed_cached = self._validate_output(cached.text, response_model)
+                    if parsed_cached is not None or response_model is None:
+                        orig_micro = compute_cost_micro(
+                            cfg, cached.input_tokens, cached.output_tokens
+                        )
+                        budget_ctx.models_used.append((step, model_id))
+                        return RoutedCallResult(
+                            text=cached.text,
+                            parsed=parsed_cached,
+                            model_id=model_id,
+                            input_tokens=cached.input_tokens,
+                            output_tokens=cached.output_tokens,
+                            latency_ms=cached.latency_ms,
+                            cost_micro_usd=0,
+                            cache_hit=True,
+                            original_cost_micro_usd=orig_micro,
+                        )
+
+            adapter = self._adapter_for(cfg)
+            override_rf: str | None = None
+            model_failed = False
+
+            for attempt in range(self.max_attempts_per_model):
+                now = self._clock()
+                remaining = deadline - now
+                if remaining <= 0:
+                    saw_timeout = True
+                    last_error = UpstreamTimeoutError("Request deadline exceeded")
+                    break
+
+                try:
+                    ticket = await limiter.acquire(worst_tokens, deadline=deadline)
+                except RateLimitWaitExceeded as exc:
+                    saw_rate_limit = True
+                    last_retry_after = max(last_retry_after, exc.retry_after)
+                    last_error = exc
+                    model_failed = True
+                    break
+
+                worst_cost = compute_cost_micro(cfg, est_in, max_out)
+                res = await self.ledger.reserve(budget_ctx, worst_cost)
+
+                try:
+                    call_timeout = min(cfg.timeout_s, max(0.1, deadline - self._clock()))
+                    llm_res = await adapter.complete(
+                        model=cfg,
+                        messages=messages,
+                        max_tokens=max_out,
+                        timeout_s=call_timeout,
+                        json_schema=json_schema,
+                        schema_name=schema_name,
+                        override_response_format=override_rf,
+                    )
+                except LLMHTTPError as exc:
+                    await self.ledger.release(budget_ctx, res)
+                    if exc.status_code == 400 and override_rf != "none":
+                        logger.warning(
+                            "Model %s returned 400 with response_format; retrying with none",
+                            model_id,
+                        )
+                        override_rf = "none"
+                        continue
+                    if exc.status_code in NON_RETRYABLE_4XX:
+                        logger.error(
+                            "Non-retryable %d from %s: %s",
+                            exc.status_code,
+                            model_id,
+                            exc.message,
+                        )
+                        model_failed = True
+                        last_error = exc
+                        break
+                    if exc.status_code == 429:
+                        saw_rate_limit = True
+                        ra = parse_retry_after(exc.headers) or 1.0
+                        last_retry_after = max(last_retry_after, ra)
+                        await limiter.block_until(self._clock() + ra)
+                        last_error = exc
+                        if attempt + 1 < self.max_attempts_per_model:
+                            delay = compute_backoff_s(attempt, retry_after=ra)
+                            if self._clock() + delay < deadline:
+                                await self._sleep(delay)
+                                continue
+                        model_failed = True
+                        break
+                    if exc.status_code in RETRYABLE_STATUS_CODES:
+                        last_error = exc
+                        if attempt + 1 < self.max_attempts_per_model:
+                            delay = compute_backoff_s(attempt)
+                            if self._clock() + delay < deadline:
+                                await self._sleep(delay)
+                                continue
+                        model_failed = True
+                        break
+                    last_error = exc
+                    model_failed = True
+                    break
+                except (httpx.TimeoutException, TimeoutError) as exc:
+                    await self.ledger.release(budget_ctx, res)
+                    saw_timeout = True
+                    last_error = exc
+                    if attempt + 1 < self.max_attempts_per_model:
+                        delay = compute_backoff_s(attempt)
+                        if self._clock() + delay < deadline:
+                            await self._sleep(delay)
+                            continue
+                    model_failed = True
+                    break
+                except (httpx.ConnectError, httpx.RemoteProtocolError, httpx.HTTPError) as exc:
+                    await self.ledger.release(budget_ctx, res)
+                    last_error = exc
+                    if attempt + 1 < self.max_attempts_per_model:
+                        delay = compute_backoff_s(attempt)
+                        if self._clock() + delay < deadline:
+                            await self._sleep(delay)
+                            continue
+                    model_failed = True
+                    break
+                except BaseException:
+                    await self.ledger.release(budget_ctx, res)
+                    raise
+
+                # Provider call succeeded: settle limiter + commit actual spend
+                await limiter.sync_from_headers(llm_res.headers)
+                await limiter.settle(ticket, llm_res.input_tokens + llm_res.output_tokens)
+                actual_micro = compute_cost_micro(cfg, llm_res.input_tokens, llm_res.output_tokens)
+                await self.ledger.commit(
+                    req=budget_ctx,
+                    res=res,
+                    model_id=model_id,
+                    step=step,
+                    input_tokens=llm_res.input_tokens,
+                    output_tokens=llm_res.output_tokens,
+                    actual_micro=actual_micro,
+                )
+
+                total_in = llm_res.input_tokens
+                total_out = llm_res.output_tokens
+                total_lat = llm_res.latency_ms
+                total_cost = actual_micro
+                final_text = llm_res.text
+
+                parsed = self._validate_output(final_text, response_model)
+                if response_model is not None and parsed is None:
+                    # 1 repair call on the same model
+                    repair_msgs = [
+                        *messages,
+                        {"role": "assistant", "content": final_text},
+                        {
+                            "role": "user",
+                            "content": (
+                                "Your previous output was invalid JSON or failed validation. "
+                                "Return ONLY a valid JSON object matching the required schema."
+                            ),
+                        },
+                    ]
+                    rep_est = estimate_messages_tokens(repair_msgs, margin=margin)
+                    if limiter.worst_case_fits(rep_est + max_out):
+                        try:
+                            rep_ticket = await limiter.acquire(rep_est + max_out, deadline=deadline)
+                            rep_res = await self.ledger.reserve(
+                                budget_ctx, compute_cost_micro(cfg, rep_est, max_out)
+                            )
+                            try:
+                                rep_timeout = min(
+                                    cfg.timeout_s, max(0.1, deadline - self._clock())
+                                )
+                                rep_llm = await adapter.complete(
+                                    model=cfg,
+                                    messages=repair_msgs,
+                                    max_tokens=max_out,
+                                    timeout_s=rep_timeout,
+                                    json_schema=json_schema,
+                                    schema_name=schema_name,
+                                    override_response_format=override_rf,
+                                )
+                            except BaseException:
+                                await self.ledger.release(budget_ctx, rep_res)
+                                raise
+                            await limiter.settle(
+                                rep_ticket, rep_llm.input_tokens + rep_llm.output_tokens
+                            )
+                            rep_cost = compute_cost_micro(
+                                cfg, rep_llm.input_tokens, rep_llm.output_tokens
+                            )
+                            await self.ledger.commit(
+                                req=budget_ctx,
+                                res=rep_res,
+                                model_id=model_id,
+                                step=f"{step}:repair",
+                                input_tokens=rep_llm.input_tokens,
+                                output_tokens=rep_llm.output_tokens,
+                                actual_micro=rep_cost,
+                            )
+                            final_text = rep_llm.text
+                            total_in += rep_llm.input_tokens
+                            total_out += rep_llm.output_tokens
+                            total_lat += rep_llm.latency_ms
+                            total_cost += rep_cost
+                            parsed = self._validate_output(final_text, response_model)
+                        except (RateLimitWaitExceeded, BudgetExceeded):
+                            raise
+                        except Exception as rep_exc:
+                            last_error = rep_exc
+                            parsed = None
+
+                if response_model is not None and parsed is None:
+                    last_error = ValueError(f"Model {model_id} produced invalid schema output")
+                    model_failed = True
+                    break
+
+                breaker.success()
+                if cache_key is not None and self.cache is not None:
+                    self.cache.put(
+                        cache_key,
+                        CachedLLMRecord(
+                            text=final_text,
+                            model_id=model_id,
+                            step=step,
+                            input_tokens=total_in,
+                            output_tokens=total_out,
+                            latency_ms=total_lat,
+                        ),
+                    )
+                return RoutedCallResult(
+                    text=final_text,
+                    parsed=parsed,
+                    model_id=model_id,
+                    input_tokens=total_in,
+                    output_tokens=total_out,
+                    latency_ms=total_lat,
+                    cost_micro_usd=total_cost,
+                    cache_hit=False,
+                    original_cost_micro_usd=total_cost,
+                )
+
+            if model_failed:
+                breaker.failure()
+
+        if saw_rate_limit and not saw_timeout:
+            raise RateLimitedError(
+                f"All candidate models rate-limited for step '{step}': {last_error}",
+                retry_after_s=last_retry_after,
+            )
+        if saw_timeout and not saw_rate_limit:
+            raise UpstreamTimeoutError(
+                f"All candidate models timed out for step '{step}': {last_error}"
+            )
+        raise UpstreamProviderError(
+            f"All candidate models failed for step '{step}': {last_error}"
+        )
+
+    @staticmethod
+    def _validate_output(text: str, response_model: type[TModel] | None) -> Any:
+        if response_model is None:
+            return None
+        try:
+            payload = parse_json_payload(text)
+            return response_model.model_validate(payload)
+        except (ValueError, ValidationError):
+            return None
