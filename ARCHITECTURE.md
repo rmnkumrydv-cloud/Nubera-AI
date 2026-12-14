@@ -908,7 +908,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done (evidence required)
 | G8 Evaluation | R11 R16 | [x] | `eval/scenarios.jsonl` (24 scenarios: 16 dev + 8 holdout, page-verified); `uv run pytest` (30 passed: dataset mix, must-not-say, metrics CSV/JSON, cache reproducibility), `ruff` & `mypy` clean; `reports/judge_agreement.md` recorded |
 | G9 optimize | R5 | [x] | `optimize` CLI (`profile`, `screen`, cheapest-first `search` with early-stop & budget cap, `report`); `uv run pytest` (31 passed: TPM eligibility, cheapest combo selection, CSV schema, YAML swap adaptation, tight-budget stop), `ruff` & `mypy` clean |
 | G10 Load & failure | R6 R7 R8 | [x] | `planner loadtest` + `pytest tests/load`: A-25/A-50 (max RPM 9<=30, max TPM 7819<=8000, 0 500s, exact ledger), B-25 (25/25 200 via fallbacks & breakers), cancellation release test; 3 incidents logged in Part D & `reports/load_test.md` |
-| G11 Client library | R10 | [ ] | |
+| G11 Client library | R10 | [x] | Fresh-venv `./client` install & import ok; `pytest client/tests` (3 passed: sync+async 200, 402/422/500/504/429 retries & `Retry-After`), `ruff` & `mypy` clean; `client/examples/run_scenarios.py` + `client/README.md` |
 | G12 Packaging & write-up | R12 R13 R14 R15 R17 | [ ] | |
 
 ### Incident log (feeds write-up point 6)
