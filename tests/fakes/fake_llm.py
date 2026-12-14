@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections import deque
 from dataclasses import dataclass
@@ -51,26 +52,80 @@ class FakeLLMState:
 
 def _default_json_for_prompt(prompt_text: str) -> dict[str, Any]:
     low = prompt_text.lower()
-    if (
-        "supports | partial | no" in low
-        or "support check" in low
-        or ("claim" in low and "quote" in low)
-    ):
-        return {"verdicts": [{"id": "c1", "verdict": "SUPPORTS", "reason": "Quote states rule."}]}
+    if "check these claim-quote pairs" in low or "supports | partial | no" in low:
+        ids = re.findall(r'- id:\s*"([^"]+)"', prompt_text) or ["c0"]
+        return {
+            "verdicts": [
+                {"id": pid, "verdict": "SUPPORTS", "reason": "Quote states rule."}
+                for pid in ids
+            ]
+        }
     if "key point" in low and "covered" in low:
         return {"covered": True, "reason": "Key point explicitly stated."}
     if "actors" in low and ("queries" in low or "families" in low):
+        # Pick tailored queries from the scenario text when present
+        queries = [
+            "retail algo API static IP two factor authentication",
+            "tech savvy retail client undertaking TOPS 10 orders per second",
+        ]
+        families = ["algo"]
+        if "research analyst" in low or "hidden" in low:
+            queries.append("black box algo Research Analyst empanelment broker server")
+            families.append("ra")
+        if "shared" in low or "fintech" in low:
+            queries.append("open APIs unique vendor client API key algo provider")
         return {
             "actors": ["stockbroker", "retail client"],
             "activities": ["api algo trading"],
-            "facts_given": ["retail client runs python strategy"],
-            "facts_missing": ["orders per second rate"],
-            "queries": [
-                "retail algo API static IP two factor authentication",
-                "tech savvy retail client undertaking TOPS 10 orders per second",
-            ],
-            "families": ["algo"],
+            "facts_given": ["scenario facts"],
+            "facts_missing": ["exact order per second volume"],
+            "queries": queries,
+            "families": families,
         }
+
+    # Draft step: extract real chunk_ids and verbatim snippets from NUMBERED SOURCES if present
+    src_blocks = re.findall(
+        r"\[(D\d{2}-p\d{2}-c\d{2})\]\s+([^\n]+)\n([^\n]+)",
+        prompt_text,
+    )
+    if src_blocks:
+        c1_id, _, c1_text = src_blocks[0]
+        words1 = c1_text.strip().split()
+        q1 = " ".join(words1[: min(8, len(words1))])
+        plan_items = [
+            {
+                "step": "Follow mandatory regulatory controls for retail algo / API access",
+                "why": f"Required by the cited source ({c1_id}).",
+                "citations": [{"chunk_id": c1_id, "quote": q1}],
+            }
+        ]
+        na_items = []
+        if len(src_blocks) > 1:
+            c2_id, _, c2_text = src_blocks[1]
+            words2 = c2_text.strip().split()
+            q2 = " ".join(words2[: min(8, len(words2))])
+            na_items.append(
+                {
+                    "what": "Operating outside the permitted API/hosting or static IP rules",
+                    "alternative": (
+                        "Use compliant empanelment, unique keys, and broker-hosted setup."
+                    ),
+                    "citations": [{"chunk_id": c2_id, "quote": q2}],
+                }
+            )
+        return {
+            "plan": plan_items,
+            "not_allowed": na_items,
+            "open_questions": [
+                {
+                    "question": "Are external referenced cyber circular controls satisfied?",
+                    "why_unclear": (
+                        "Referenced cyber circular details are not provided in the corpus."
+                    ),
+                }
+            ],
+        }
+
     return {
         "plan": [
             {
