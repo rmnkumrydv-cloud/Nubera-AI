@@ -158,6 +158,10 @@ section_overrides:
     target_chunk_id: "D08-p03-c01"
     keywords: ["iso", "27001", "cmm", "soc1", "soc2", "vapt", "certification", "provisional", "empanelment", "cyber", "point 6", "point 13"]
     note: "Doc 08 items 4.1 and 4.2 replace Doc 06 points 6 and 13"
+  - source_chunk_id: "D06-p01-c02"
+    target_chunk_id: "D08-p03-c01"
+    keywords: ["iso", "27001", "cmm", "soc1", "soc2", "vapt", "certification", "provisional", "empanelment", "cyber", "point 6", "point 13"]
+    note: "Doc 08 items 4.1 and 4.2 replace Doc 06 points 6 and 13 (LibreOffice PDF split)"
   - source_chunk_id: "D05-p02-c03"
     target_chunk_id: "D08-p01-c02"
     keywords: ["nnf", "12-digit", "2.1", "2.4.1", "client direct api"]
