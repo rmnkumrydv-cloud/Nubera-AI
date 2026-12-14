@@ -133,6 +133,7 @@ class LLMRouter:
         last_retry_after: float = 1.0
         saw_timeout = False
         saw_rate_limit = False
+        saw_upstream_error = False
 
         for cand_idx, model_id in enumerate(candidates):
             cfg = self.models.get(model_id)
@@ -143,6 +144,7 @@ class LLMRouter:
             limiter = self.limiters[model_id]
 
             if not breaker.allow_request():
+                last_error = UpstreamProviderError(f"Circuit breaker open for {model_id}")
                 continue
 
             margin = cfg.token_estimate_margin or 1.15
@@ -157,6 +159,9 @@ class LLMRouter:
                     step,
                     worst_tokens,
                     limiter.tpm_cap,
+                )
+                last_error = UpstreamProviderError(
+                    f"{model_id} TPM cap {limiter.tpm_cap} < worst-case {worst_tokens}"
                 )
                 continue
 
@@ -203,7 +208,7 @@ class LLMRouter:
 
             adapter = self._adapter_for(cfg)
             override_rf: str | None = None
-            model_failed = False
+            model_unhealthy = False
 
             for attempt in range(self.max_attempts_per_model):
                 now = self._clock()
@@ -219,7 +224,6 @@ class LLMRouter:
                     saw_rate_limit = True
                     last_retry_after = max(last_retry_after, exc.retry_after)
                     last_error = exc
-                    model_failed = True
                     break
 
                 worst_cost = compute_cost_micro(cfg, est_in, max_out)
@@ -275,7 +279,8 @@ class LLMRouter:
                             model_id,
                             exc.message,
                         )
-                        model_failed = True
+                        saw_upstream_error = True
+                        model_unhealthy = True
                         last_error = exc
                         break
                     if exc.status_code == 429:
@@ -289,19 +294,20 @@ class LLMRouter:
                             if self._clock() + delay < deadline:
                                 await self._sleep(delay)
                                 continue
-                        model_failed = True
                         break
                     if exc.status_code in RETRYABLE_STATUS_CODES:
+                        saw_upstream_error = True
                         last_error = exc
                         if attempt + 1 < self.max_attempts_per_model:
                             delay = compute_backoff_s(attempt)
                             if self._clock() + delay < deadline:
                                 await self._sleep(delay)
                                 continue
-                        model_failed = True
+                        model_unhealthy = True
                         break
+                    saw_upstream_error = True
                     last_error = exc
-                    model_failed = True
+                    model_unhealthy = True
                     break
                 except (httpx.TimeoutException, TimeoutError) as exc:
                     await self.ledger.release(budget_ctx, res)
@@ -321,7 +327,7 @@ class LLMRouter:
                         if self._clock() + delay < deadline:
                             await self._sleep(delay)
                             continue
-                    model_failed = True
+                    model_unhealthy = True
                     break
                 except (httpx.ConnectError, httpx.RemoteProtocolError, httpx.HTTPError) as exc:
                     await self.ledger.release(budget_ctx, res)
@@ -334,13 +340,14 @@ class LLMRouter:
                         fallback_used=fallback_used,
                         detail=str(exc),
                     )
+                    saw_upstream_error = True
                     last_error = exc
                     if attempt + 1 < self.max_attempts_per_model:
                         delay = compute_backoff_s(attempt)
                         if self._clock() + delay < deadline:
                             await self._sleep(delay)
                             continue
-                    model_failed = True
+                    model_unhealthy = True
                     break
                 except BaseException:
                     await self.ledger.release(budget_ctx, res)
@@ -431,8 +438,9 @@ class LLMRouter:
                             parsed = None
 
                 if response_model is not None and parsed is None:
+                    saw_upstream_error = True
                     last_error = ValueError(f"Model {model_id} produced invalid schema output")
-                    model_failed = True
+                    model_unhealthy = True
                     break
 
                 breaker.success()
@@ -473,17 +481,22 @@ class LLMRouter:
                     original_cost_micro_usd=total_cost,
                 )
 
-            if model_failed:
+            if model_unhealthy:
                 breaker.failure()
 
-        if saw_rate_limit and not saw_timeout:
+        if saw_rate_limit and not saw_upstream_error:
             raise RateLimitedError(
                 f"All candidate models rate-limited for step '{step}': {last_error}",
                 retry_after_s=last_retry_after,
             )
-        if saw_timeout and not saw_rate_limit:
+        if saw_timeout and not saw_upstream_error:
             raise UpstreamTimeoutError(
                 f"All candidate models timed out for step '{step}': {last_error}"
+            )
+        if saw_rate_limit:
+            raise RateLimitedError(
+                f"All candidate models failed or rate-limited for step '{step}': {last_error}",
+                retry_after_s=last_retry_after,
             )
         raise UpstreamProviderError(
             f"All candidate models failed for step '{step}': {last_error}"

@@ -87,12 +87,10 @@ async def run_analyze(
         if isinstance(res.parsed, Analysis):
             return res.parsed, res
     except Exception as exc:
-        # Let budget/rate/timeout/provider errors propagate if caller needs them?
-        # Wait: G5 says "on failure use a deterministic fallback so retrieval still works",
-        # EXCEPT BudgetExceeded must always stop immediately!
         from planner.llm.budget import BudgetExceeded
+        from planner.llm.router import RateLimitedError, UpstreamTimeoutError
 
-        if isinstance(exc, BudgetExceeded):
+        if isinstance(exc, (BudgetExceeded, RateLimitedError, UpstreamTimeoutError)):
             raise
         logger.warning("Analyze step failed (%s); using deterministic fallback", exc)
 
