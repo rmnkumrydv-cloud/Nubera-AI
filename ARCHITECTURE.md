@@ -906,7 +906,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done (evidence required)
 | G6 Service API | R9 R8 | [x] | `uv run pytest` (24 passed: 200 brief JSON contract, 402 zero-call up-front cap, 422/404/429/502/504 error shapes, `/readyz`, `/v1/usage`, `/v1/config`), `ruff` & `mypy` clean |
 | G7 Observability | — | [x] | `uv run pytest` (27 passed: structlog JSON LLM call fields, sampled LangSmith `trace_block` & error resilience), `ruff` & `mypy` clean; live LangSmith screenshot deferred until `LANGSMITH_API_KEY` is provided |
 | G8 Evaluation | R11 R16 | [x] | `eval/scenarios.jsonl` (24 scenarios: 16 dev + 8 holdout, page-verified); `uv run pytest` (30 passed: dataset mix, must-not-say, metrics CSV/JSON, cache reproducibility), `ruff` & `mypy` clean; `reports/judge_agreement.md` recorded |
-| G9 optimize | R5 | [ ] | |
+| G9 optimize | R5 | [x] | `optimize` CLI (`profile`, `screen`, cheapest-first `search` with early-stop & budget cap, `report`); `uv run pytest` (31 passed: TPM eligibility, cheapest combo selection, CSV schema, YAML swap adaptation, tight-budget stop), `ruff` & `mypy` clean |
 | G10 Load & failure | R6 R7 R8 | [ ] | |
 | G11 Client library | R10 | [ ] | |
 | G12 Packaging & write-up | R12 R13 R14 R15 R17 | [ ] | |
