@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -30,7 +31,7 @@ def _override_matches(ov: SectionOverride, query_text_lower: str) -> bool:
 def rerank_and_pack(
     index: RetrievalIndex,
     queries: list[str],
-    families: list[str] | None = None,
+    families: Sequence[str] | None = None,
     k_per_query: int = 30,
     max_chunks: int = 10,
     max_per_doc: int = 3,
@@ -237,7 +238,7 @@ def rerank_and_pack(
 def retrieve_for_queries(
     index: RetrievalIndex,
     queries: list[str],
-    families: list[str] | None = None,
+    families: Sequence[str] | None = None,
 ) -> RetrievalPack:
     """High-level retrieval entrypoint for the online pipeline."""
     return rerank_and_pack(index=index, queries=queries, families=families)
