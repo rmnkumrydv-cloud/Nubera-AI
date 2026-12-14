@@ -19,6 +19,7 @@ from planner.llm.budget import (
     BudgetLedger,
     RequestBudgetState,
     compute_cost_micro,
+    micro_to_usd,
 )
 from planner.llm.cache import CachedLLMRecord, LLMCache, make_cache_key
 from planner.llm.config import ModelConfig
@@ -31,6 +32,8 @@ from planner.llm.retry import (
 )
 from planner.llm.tokens import estimate_messages_tokens, parse_json_payload
 from planner.llm.types import LLMHTTPError
+from planner.observe.logging import log_llm_call
+from planner.observe.tracing import attach_llm_usage, infer_ls_provider, trace_block
 
 logger = logging.getLogger(__name__)
 TModel = TypeVar("TModel", bound=BaseModel)
@@ -131,10 +134,11 @@ class LLMRouter:
         saw_timeout = False
         saw_rate_limit = False
 
-        for model_id in candidates:
+        for cand_idx, model_id in enumerate(candidates):
             cfg = self.models.get(model_id)
             if cfg is None:
                 continue
+            fallback_used = cand_idx > 0
             breaker = self.breakers[model_id]
             limiter = self.limiters[model_id]
 
@@ -172,6 +176,19 @@ class LLMRouter:
                             cfg, cached.input_tokens, cached.output_tokens
                         )
                         budget_ctx.models_used.append((step, model_id))
+                        log_llm_call(
+                            request_id=budget_ctx.request_id,
+                            model=model_id,
+                            step=step,
+                            attempt=0,
+                            status="cache_hit",
+                            input_tokens=cached.input_tokens,
+                            output_tokens=cached.output_tokens,
+                            cost_usd=0.0,
+                            latency_ms=cached.latency_ms,
+                            fallback_used=fallback_used,
+                            cache_hit=True,
+                        )
                         return RoutedCallResult(
                             text=cached.text,
                             parsed=parsed_cached,
@@ -208,19 +225,42 @@ class LLMRouter:
                 worst_cost = compute_cost_micro(cfg, est_in, max_out)
                 res = await self.ledger.reserve(budget_ctx, worst_cost)
 
+                provider = infer_ls_provider(cfg.api, cfg.base_url)
                 try:
                     call_timeout = min(cfg.timeout_s, max(0.1, deadline - self._clock()))
-                    llm_res = await adapter.complete(
-                        model=cfg,
-                        messages=messages,
-                        max_tokens=max_out,
-                        timeout_s=call_timeout,
-                        json_schema=json_schema,
-                        schema_name=schema_name,
-                        override_response_format=override_rf,
-                    )
+                    with trace_block(
+                        name=f"llm:{provider}",
+                        run_type="llm",
+                        inputs={"model": cfg.model, "step": step},
+                        metadata={"ls_provider": provider, "ls_model_name": cfg.model},
+                    ) as llm_run:
+                        llm_res = await adapter.complete(
+                            model=cfg,
+                            messages=messages,
+                            max_tokens=max_out,
+                            timeout_s=call_timeout,
+                            json_schema=json_schema,
+                            schema_name=schema_name,
+                            override_response_format=override_rf,
+                        )
+                        attach_llm_usage(
+                            llm_run,
+                            provider=provider,
+                            model_name=cfg.model,
+                            input_tokens=llm_res.input_tokens,
+                            output_tokens=llm_res.output_tokens,
+                        )
                 except LLMHTTPError as exc:
                     await self.ledger.release(budget_ctx, res)
+                    log_llm_call(
+                        request_id=budget_ctx.request_id,
+                        model=model_id,
+                        step=step,
+                        attempt=attempt + 1,
+                        status=f"http_{exc.status_code}",
+                        fallback_used=fallback_used,
+                        detail=exc.message,
+                    )
                     if exc.status_code == 400 and override_rf != "none":
                         logger.warning(
                             "Model %s returned 400 with response_format; retrying with none",
@@ -265,6 +305,15 @@ class LLMRouter:
                     break
                 except (httpx.TimeoutException, TimeoutError) as exc:
                     await self.ledger.release(budget_ctx, res)
+                    log_llm_call(
+                        request_id=budget_ctx.request_id,
+                        model=model_id,
+                        step=step,
+                        attempt=attempt + 1,
+                        status="timeout",
+                        fallback_used=fallback_used,
+                        detail=str(exc),
+                    )
                     saw_timeout = True
                     last_error = exc
                     if attempt + 1 < self.max_attempts_per_model:
@@ -276,6 +325,15 @@ class LLMRouter:
                     break
                 except (httpx.ConnectError, httpx.RemoteProtocolError, httpx.HTTPError) as exc:
                     await self.ledger.release(budget_ctx, res)
+                    log_llm_call(
+                        request_id=budget_ctx.request_id,
+                        model=model_id,
+                        step=step,
+                        attempt=attempt + 1,
+                        status="network_error",
+                        fallback_used=fallback_used,
+                        detail=str(exc),
+                    )
                     last_error = exc
                     if attempt + 1 < self.max_attempts_per_model:
                         delay = compute_backoff_s(attempt)
@@ -378,6 +436,19 @@ class LLMRouter:
                     break
 
                 breaker.success()
+                log_llm_call(
+                    request_id=budget_ctx.request_id,
+                    model=model_id,
+                    step=step,
+                    attempt=attempt + 1,
+                    status="ok",
+                    input_tokens=total_in,
+                    output_tokens=total_out,
+                    cost_usd=micro_to_usd(total_cost),
+                    latency_ms=total_lat,
+                    fallback_used=fallback_used,
+                    cache_hit=False,
+                )
                 if cache_key is not None and self.cache is not None:
                     self.cache.put(
                         cache_key,

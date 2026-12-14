@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 from planner.llm.config import SelectedStepConfig
 from planner.llm.router import LLMRouter
+from planner.observe.tracing import trace_block
+from planner.pipeline.analyze import PROMPT_VERSION as ANALYZE_PROMPT_VERSION
 from planner.pipeline.analyze import run_analyze
 from planner.pipeline.context import RequestContext
 from planner.pipeline.draft import run_draft
@@ -45,52 +47,74 @@ async def run_plan_pipeline(
             return list(router.models.keys())
         return [sc.model, *sc.fallbacks]
 
-    # 1. Analyze
-    t0 = time.perf_counter()
-    analysis, analyze_res = await run_analyze(
-        scenario=scenario,
-        router=router,
-        ctx=ctx,
-        candidates=_candidates("analyze"),
-        bypass_cache=bypass_cache,
-    )
-    ctx.step_latencies_ms["analyze"] = int((time.perf_counter() - t0) * 1000)
+    with trace_block(
+        name="plan_request",
+        run_type="chain",
+        inputs={"scenario": scenario},
+        metadata={
+            "request_id": ctx.request_id,
+            "prompt_version": ANALYZE_PROMPT_VERSION,
+            "selected_steps": {k: v.model for k, v in steps_cfg.items()},
+        },
+    ):
+        # 1. Analyze
+        t0 = time.perf_counter()
+        with trace_block(name="analyze", run_type="chain", inputs={"scenario": scenario}):
+            analysis, analyze_res = await run_analyze(
+                scenario=scenario,
+                router=router,
+                ctx=ctx,
+                candidates=_candidates("analyze"),
+                bypass_cache=bypass_cache,
+            )
+        ctx.step_latencies_ms["analyze"] = int((time.perf_counter() - t0) * 1000)
 
-    # 2. Retrieve (deterministic hybrid + status-aware rerank)
-    t1 = time.perf_counter()
-    pack = retrieve_for_queries(
-        index=index,
-        queries=analysis.queries,
-        families=analysis.families,
-    )
-    ctx.retrieval_ms = int((time.perf_counter() - t1) * 1000)
-    ctx.step_latencies_ms["retrieve"] = ctx.retrieval_ms
+        # 2. Retrieve (deterministic hybrid + status-aware rerank)
+        t1 = time.perf_counter()
+        with trace_block(
+            name="retrieve",
+            run_type="retriever",
+            inputs={"queries": analysis.queries, "families": analysis.families},
+        ):
+            pack = retrieve_for_queries(
+                index=index,
+                queries=analysis.queries,
+                families=analysis.families,
+            )
+        ctx.retrieval_ms = int((time.perf_counter() - t1) * 1000)
+        ctx.step_latencies_ms["retrieve"] = ctx.retrieval_ms
 
-    # 3. Draft
-    t2 = time.perf_counter()
-    draft, draft_res = await run_draft(
-        scenario=scenario,
-        analysis=analysis,
-        pack=pack,
-        router=router,
-        ctx=ctx,
-        candidates=_candidates("draft"),
-        bypass_cache=bypass_cache,
-    )
-    ctx.step_latencies_ms["draft"] = int((time.perf_counter() - t2) * 1000)
+        # 3. Draft
+        t2 = time.perf_counter()
+        with trace_block(
+            name="draft",
+            run_type="chain",
+            inputs={"chunk_ids": [c.chunk_id for c in pack.chunks]},
+        ):
+            draft, draft_res = await run_draft(
+                scenario=scenario,
+                analysis=analysis,
+                pack=pack,
+                router=router,
+                ctx=ctx,
+                candidates=_candidates("draft"),
+                bypass_cache=bypass_cache,
+            )
+        ctx.step_latencies_ms["draft"] = int((time.perf_counter() - t2) * 1000)
 
-    # 4. Verify
-    t3 = time.perf_counter()
-    verify_res = await run_verify(
-        draft=draft,
-        index=index,
-        retrieved_chunks=pack.chunks,
-        router=router,
-        ctx=ctx,
-        candidates=_candidates("verify"),
-        bypass_cache=bypass_cache,
-    )
-    ctx.step_latencies_ms["verify"] = int((time.perf_counter() - t3) * 1000)
+        # 4. Verify
+        t3 = time.perf_counter()
+        with trace_block(name="verify", run_type="chain"):
+            verify_res = await run_verify(
+                draft=draft,
+                index=index,
+                retrieved_chunks=pack.chunks,
+                router=router,
+                ctx=ctx,
+                candidates=_candidates("verify"),
+                bypass_cache=bypass_cache,
+            )
+        ctx.step_latencies_ms["verify"] = int((time.perf_counter() - t3) * 1000)
 
     # Deduplicate step->model list preserving execution order
     step_models: list[StepModel] = []

@@ -22,6 +22,14 @@ from planner.api.errors import (
     serialize_safe_model,
 )
 from planner.llm.budget import BudgetExceeded, micro_to_usd, usd_to_micro
+from planner.observe import (
+    bind_request_id,
+    clear_request_context,
+    configure_logging,
+    is_tracing_enabled,
+    request_tracing_context,
+)
+from planner.observe.tracing import should_sample
 from planner.pipeline.context import RequestContext
 from planner.pipeline.run import run_plan_pipeline
 from planner.retrieve import RetrievalIndex
@@ -41,6 +49,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         cfg = settings or get_settings()
+        configure_logging(cfg.log_level)
         container = build_container(
             settings=cfg,
             http_client=http_client,
@@ -62,9 +71,13 @@ def create_app(
     ) -> Response:
         req_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
         request.state.request_id = req_id
-        response = await call_next(request)
-        response.headers["X-Request-ID"] = req_id
-        return response
+        bind_request_id(req_id)
+        try:
+            response = await call_next(request)
+            response.headers["X-Request-ID"] = req_id
+            return response
+        finally:
+            clear_request_context()
 
     @application.get("/healthz")
     async def healthz() -> dict[str, bool]:
@@ -171,13 +184,23 @@ def create_app(
             raise OverloadedError() from exc
 
         try:
-            result = await run_plan_pipeline(
-                scenario=body.scenario,
-                index=container.index,
-                router=container.router,
-                steps_cfg=container.selected_steps,
-                ctx=ctx,
-            )
+            tracing_on = is_tracing_enabled(
+                container.settings.langsmith_tracing,
+                container.settings.langsmith_api_key,
+            ) and should_sample(container.settings.trace_sample_rate)
+            with request_tracing_context(
+                enabled=tracing_on,
+                project_name=container.settings.langsmith_project,
+                tags=[f"request_id:{req_id}"],
+                metadata={"request_id": req_id},
+            ):
+                result = await run_plan_pipeline(
+                    scenario=body.scenario,
+                    index=container.index,
+                    router=container.router,
+                    steps_cfg=container.selected_steps,
+                    ctx=ctx,
+                )
             return result.response
         finally:
             container.semaphore.release()
