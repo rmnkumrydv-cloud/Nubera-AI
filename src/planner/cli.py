@@ -298,10 +298,40 @@ def loadtest(
     n: int = typer.Option(25, "--n", help="Concurrent requests"),
     target: str = typer.Option("http://localhost:8000", help="Target service URL"),
     scenarios: str = typer.Option("eval/scenarios.jsonl", help="Scenarios JSONL path"),
+    max_cost_usd: float = typer.Option(0.05, help="Per-request cost cap in USD"),
 ) -> None:
     """Run parallel load test against the running service."""
-    typer.echo(f"loadtest (n={n}, target={target}, scenarios={scenarios}): Gate G10")
-    raise typer.Exit(code=1)
+    import asyncio
+    from pathlib import Path
+
+    from rich.console import Console
+    from rich.table import Table
+
+    from planner.loadtest import run_loadtest
+
+    console = Console()
+    summary = asyncio.run(
+        run_loadtest(
+            n=n,
+            target=target,
+            scenarios_path=Path(scenarios),
+            max_cost_usd=max_cost_usd,
+        )
+    )
+    table = Table(title=f"Load Test Summary (N={n})")
+    table.add_column("Metric")
+    table.add_column("Value", justify="right")
+    table.add_row("200 OK", str(summary.ok_200))
+    table.add_row("Status counts", str(summary.status_counts))
+    table.add_row("Error counts", str(summary.error_counts))
+    table.add_row("Reported Cost ($)", f"{summary.total_reported_cost_usd:.6f}")
+    table.add_row(
+        "Total In/Out Tokens",
+        f"{summary.total_input_tokens}/{summary.total_output_tokens}",
+    )
+    table.add_row("p50 / p95 (ms)", f"{summary.p50_ms:.0f} / {summary.p95_ms:.0f}")
+    table.add_row("Wall Time (ms)", str(summary.wall_ms))
+    console.print(table)
 
 
 def optimize_main() -> None:

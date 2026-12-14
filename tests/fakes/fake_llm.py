@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import random
 import re
 import time
 from collections import deque
@@ -158,7 +159,7 @@ def create_fake_llm_app(state: FakeLLMState | None = None) -> FastAPI:
         mode = header_mode or rule.mode
 
         # Infer mode embedded directly in model name if no explicit rule/header
-        for prefix in ("slow:", "429:", "fail_n:"):
+        for prefix in ("slow:", "429:", "fail_n:", "prob_429:"):
             if model_name.startswith(prefix):
                 mode = model_name
         if model_name in {"500", "bad_json", "reject_rf"}:
@@ -196,6 +197,14 @@ def create_fake_llm_app(state: FakeLLMState | None = None) -> FastAPI:
 
         if mode == "500":
             return JSONResponse(status_code=500, content={"error": "Injected 500"})
+        if mode.startswith("prob_429:"):
+            prob = float(mode.split(":", 1)[1])
+            if random.random() < prob:
+                return JSONResponse(
+                    status_code=429,
+                    headers={"Retry-After": "0.1"},
+                    content={"error": "Injected probabilistic 429"},
+                )
         if mode.startswith("429:"):
             ra = mode.split(":", 1)[1]
             return JSONResponse(
