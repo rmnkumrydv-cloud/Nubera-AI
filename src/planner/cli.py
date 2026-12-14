@@ -13,8 +13,44 @@ app = typer.Typer(name="planner", help="Compliance Planner CLI", no_args_is_help
 @app.command()
 def prep() -> None:
     """Parse raw regulatory documents and build search indices."""
-    typer.echo("prep: not yet implemented (Gate G1)")
-    raise typer.Exit(code=1)
+    from rich.console import Console
+    from rich.table import Table
+
+    from planner.prep.build_index import run_prep
+    from planner.settings import get_settings
+
+    settings = get_settings()
+    result = run_prep(
+        raw_dir=settings.raw_dir,
+        index_dir=settings.index_dir,
+        status_path=settings.status_config,
+    )
+
+    console = Console()
+    table = Table(title="Document Preparation Summary")
+    table.add_column("Doc", style="cyan")
+    table.add_column("Filename")
+    table.add_column("Pages", justify="right")
+    table.add_column("Chunks", justify="right")
+    table.add_column("Tables", justify="right")
+    table.add_column("Redline Removals", justify="right")
+
+    for st in result.stats:
+        table.add_row(
+            st.doc_id,
+            st.filename,
+            str(st.pages),
+            str(st.chunks),
+            str(st.tables),
+            str(st.redline_removals),
+        )
+    console.print(table)
+    console.print(
+        f"Total chunks: {result.total_chunks} | Elapsed: {result.elapsed_s:.2f}s | "
+        f"DOCX fallback used: {result.docx_fallback_used}"
+    )
+    if result.skipped_duplicates:
+        console.print(f"Skipped duplicates: {result.skipped_duplicates}")
 
 
 @app.command()
