@@ -53,6 +53,64 @@ def prep() -> None:
         console.print(f"Skipped duplicates: {result.skipped_duplicates}")
 
 
+@app.command(name="llm-ping")
+def llm_ping() -> None:
+    """Call each configured active model once and print latency and tokens."""
+    import asyncio
+
+    import httpx
+    from rich.console import Console
+    from rich.table import Table
+
+    from planner.llm.adapters import AnthropicMessagesAdapter, OpenAIChatAdapter
+    from planner.llm.config import load_models_config
+    from planner.settings import get_settings
+
+    settings = get_settings()
+    runtime = load_models_config(settings.models_config)
+    console = Console()
+
+    if not runtime.active_models:
+        console.print("[yellow]No active models configured (all API keys missing).[/yellow]")
+        raise typer.Exit(code=1)
+
+    async def _ping_all() -> list[tuple[str, str, int, int, int, str]]:
+        rows: list[tuple[str, str, int, int, int, str]] = []
+        async with httpx.AsyncClient() as client:
+            oa = OpenAIChatAdapter(client)
+            an = AnthropicMessagesAdapter(client)
+            for mid, mcfg in runtime.active_models.items():
+                adapter = oa if mcfg.api == "openai" else an
+                try:
+                    res = await adapter.complete(
+                        model=mcfg,
+                        messages=[
+                            {"role": "system", "content": "Respond in JSON only."},
+                            {"role": "user", "content": 'Return {"ok": true}.'},
+                        ],
+                        max_tokens=64,
+                        timeout_s=mcfg.timeout_s,
+                    )
+                    rows.append(
+                        (mid, mcfg.model, res.latency_ms, res.input_tokens, res.output_tokens, "OK")
+                    )
+                except Exception as exc:
+                    rows.append((mid, mcfg.model, 0, 0, 0, f"ERR: {exc}"))
+        return rows
+
+    results = asyncio.run(_ping_all())
+    table = Table(title="LLM Ping")
+    table.add_column("ID")
+    table.add_column("Model")
+    table.add_column("Latency (ms)", justify="right")
+    table.add_column("In Tok", justify="right")
+    table.add_column("Out Tok", justify="right")
+    table.add_column("Status")
+    for row in results:
+        table.add_row(row[0], row[1], str(row[2]), str(row[3]), str(row[4]), row[5])
+    console.print(table)
+
+
 @app.command()
 def serve(
     host: str = typer.Option("0.0.0.0", help="Bind host"),
