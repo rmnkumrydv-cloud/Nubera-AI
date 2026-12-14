@@ -70,6 +70,33 @@ async def test_limiter_200_concurrent_never_exceeds_60s_window() -> None:
 
 
 @pytest.mark.asyncio
+async def test_limiter_release_frees_tpm_immediately() -> None:
+    """Releasing a rejected ticket returns its tokens without waiting for window expiry."""
+    sim_now = 100.0
+    slept = False
+
+    async def fake_sleep(dt: float) -> None:
+        nonlocal slept, sim_now
+        slept = True
+        sim_now += dt
+
+    limiter = ModelLimiter(
+        model_id="tight-tpm",
+        rpm=30,
+        tpm=1000,
+        headroom=1.0,
+        clock=lambda: sim_now,
+        sleep_fn=fake_sleep,
+    )
+    ticket1 = await limiter.acquire(600, deadline=sim_now + 5.0)
+    await limiter.release(ticket1)
+    # Without release(), 600 + 600 > 1000 would block until window expiry.
+    ticket2 = await limiter.acquire(600, deadline=sim_now + 5.0)
+    assert slept is False
+    assert ticket2.est_tokens == 600
+
+
+@pytest.mark.asyncio
 async def test_budget_ledger_concurrent_micro_usd_exact_and_no_overspend(tmp_path: Path) -> None:
     db_path = tmp_path / "ledger.db"
     ledger = BudgetLedger(db_path=db_path, total_budget_usd=0.01)  # 10,000 micro-USD

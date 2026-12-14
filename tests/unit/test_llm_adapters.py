@@ -11,9 +11,12 @@ import pytest
 import respx
 
 from planner.llm.adapters import AnthropicMessagesAdapter, OpenAIChatAdapter
+from planner.llm.adapters.openai_chat import _enforce_strict_schema
 from planner.llm.config import load_models_config, resolve_selected_steps
 from planner.llm.tokens import estimate_messages_tokens, parse_json_payload
 from planner.llm.types import LLMResult
+from planner.pipeline.verify import VerifyVerdicts
+from planner.schemas import Analysis, Draft
 from tests.fakes.fake_llm import FakeLLMState, create_fake_llm_app
 
 
@@ -233,3 +236,28 @@ def test_token_estimation_and_json_extraction() -> None:
     assert est >= 10
     wrapped = 'Sure! Here is your JSON:\n```json\n{"a": 1, "b": {"c": 2}}\n```\nThanks.'
     assert parse_json_payload(wrapped) == {"a": 1, "b": {"c": 2}}
+
+
+def test_enforce_strict_schema_sets_additional_properties_and_required() -> None:
+    def _walk_objects(node: object) -> list[dict[str, object]]:
+        found: list[dict[str, object]] = []
+        if isinstance(node, dict):
+            if node.get("type") == "object" or "properties" in node:
+                found.append(node)
+            for val in node.values():
+                found.extend(_walk_objects(val))
+        elif isinstance(node, list):
+            for item in node:
+                found.extend(_walk_objects(item))
+        return found
+
+    for model_cls in (Analysis, Draft, VerifyVerdicts):
+        strict_schema = _enforce_strict_schema(model_cls.model_json_schema())
+        obj_nodes = _walk_objects(strict_schema)
+        assert obj_nodes
+        for obj in obj_nodes:
+            assert obj.get("additionalProperties") is False
+            if "properties" in obj:
+                props = obj["properties"]
+                assert isinstance(props, dict)
+                assert set(obj.get("required") or []) >= set(props.keys())

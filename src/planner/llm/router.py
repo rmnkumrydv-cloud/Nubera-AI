@@ -270,6 +270,7 @@ class LLMRouter:
                             "Model %s returned 400 with response_format; retrying with none",
                             model_id,
                         )
+                        await limiter.release(ticket)
                         override_rf = "none"
                         continue
                     if exc.status_code in NON_RETRYABLE_4XX:
@@ -331,6 +332,7 @@ class LLMRouter:
                     break
                 except (httpx.ConnectError, httpx.RemoteProtocolError, httpx.HTTPError) as exc:
                     await self.ledger.release(budget_ctx, res)
+                    await limiter.release(ticket)
                     log_llm_call(
                         request_id=budget_ctx.request_id,
                         model=model_id,

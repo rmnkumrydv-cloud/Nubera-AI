@@ -208,6 +208,15 @@ class ModelLimiter:
         async with self._lock:
             ticket.entry[1] = max(1, actual_tokens)
 
+    async def release(self, ticket: RateLimitTicket) -> None:
+        """Remove an unexecuted/400-rejected ticket so failed requests do not waste TPM."""
+        async with self._lock:
+            if ticket.entry in self._min_window:
+                self._min_window.remove(ticket.entry)
+            if ticket.entry in self._day_window:
+                self._day_window.remove(ticket.entry)
+            self._wake_next_waiter()
+
     async def block_until(self, until_ts: float) -> None:
         """Block this model until at least until_ts (e.g. after 429 Retry-After)."""
         async with self._lock:

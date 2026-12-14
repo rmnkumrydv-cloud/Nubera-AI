@@ -12,6 +12,20 @@ from planner.llm.config import ModelConfig
 from planner.llm.types import LLMHTTPError, LLMResult
 
 
+def _enforce_strict_schema(node: Any) -> Any:
+    """Recursively ensure additionalProperties=False on all object nodes for strict json_schema."""
+    if isinstance(node, dict):
+        out = {k: _enforce_strict_schema(v) for k, v in node.items()}
+        if out.get("type") == "object" or "properties" in out:
+            out.setdefault("additionalProperties", False)
+            if "properties" in out:
+                out["required"] = list(out["properties"].keys())
+        return out
+    if isinstance(node, list):
+        return [_enforce_strict_schema(item) for item in node]
+    return node
+
+
 class OpenAIChatAdapter:
     """Calls POST {base_url}/chat/completions without third-party LLM SDK wrappers."""
 
@@ -49,7 +63,7 @@ class OpenAIChatAdapter:
                 "json_schema": {
                     "name": schema_name,
                     "strict": True,
-                    "schema": json_schema,
+                    "schema": _enforce_strict_schema(json_schema),
                 },
             }
         elif rf_mode in {"json_object", "json_schema"}:
