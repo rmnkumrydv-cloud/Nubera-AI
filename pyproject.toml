@@ -52,7 +52,7 @@ src = ["src", "tests"]
 select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["planner", "tests"]
+known-first-party = ["planner", "tests", "compliance_planner_client"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
