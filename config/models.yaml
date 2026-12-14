@@ -1,0 +1,74 @@
+models:
+  - id: groq-llama-8b
+    api: openai
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    model: llama-3.1-8b-instant
+    price_per_million_tokens: {input: 0.05, output: 0.08}   # ASSUMPTION - verify against Groq console
+    limits:
+      requests_per_minute: 30
+      tokens_per_minute: 6000
+      requests_per_day: 14400
+      tokens_per_day: 500000
+    response_format: json_object
+    timeout_s: 30
+    max_output_tokens: {analyze: 400, draft: 1500, verify: 500}
+
+  - id: groq-llama-70b
+    api: openai
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    model: llama-3.3-70b-versatile
+    price_per_million_tokens: {input: 0.59, output: 0.79}   # ASSUMPTION - verify against Groq console
+    limits:
+      requests_per_minute: 30
+      tokens_per_minute: 12000
+      requests_per_day: 1000
+      tokens_per_day: 100000
+    response_format: json_object
+    timeout_s: 30
+
+  - id: groq-oss-20b
+    api: openai
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    model: openai/gpt-oss-20b
+    price_per_million_tokens: {input: 0.17, output: 0.36}
+    limits:
+      requests_per_minute: 30
+      tokens_per_minute: 8000
+      requests_per_day: 1000
+      tokens_per_day: 200000
+    response_format: json_schema
+    extra_body: {reasoning_effort: low}
+    timeout_s: 30
+
+  - id: groq-oss-120b
+    api: openai
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    model: openai/gpt-oss-120b
+    price_per_million_tokens: {input: 0.33, output: 0.71}
+    limits:
+      requests_per_minute: 30
+      tokens_per_minute: 8000
+      requests_per_day: 1000
+      tokens_per_day: 200000
+    response_format: json_schema
+    extra_body: {reasoning_effort: low}
+    timeout_s: 30
+
+  # Example Anthropic entry (reviewers may enable; contract-tested via fake server)
+  # - id: claude-sonnet
+  #   api: anthropic
+  #   base_url: https://api.anthropic.com
+  #   api_key_env: ANTHROPIC_API_KEY
+  #   model: claude-sonnet-4-20250514
+  #   price_per_million_tokens: {input: 3.00, output: 15.00}
+  #   limits: {requests_per_minute: 50, tokens_per_minute: 40000}
+
+pipeline:
+  steps: [analyze, draft, verify]
+
+eval:
+  judge: groq-oss-120b
