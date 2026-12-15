@@ -1,0 +1,42 @@
+{
+  "label": "live_holdout",
+  "steps": {
+    "analyze": "groq-qwen-27b",
+    "draft": "groq-oss-120b",
+    "verify": "groq-oss-20b"
+  },
+  "judge_model": "groq-oss-120b",
+  "overall": {
+    "n_scenarios": 8,
+    "accuracy": 0.4167,
+    "hallucination_rate": 0.0278,
+    "pre_verify_hallucination_rate": 0.075,
+    "quality": 0.4051,
+    "cost_per_answer_usd": 0.002271,
+    "total_judge_cost_usd": 0.010318,
+    "p50_latency_ms": 6909.0,
+    "p95_latency_ms": 8970.4
+  },
+  "dev": {
+    "n_scenarios": 0,
+    "accuracy": 0.0,
+    "hallucination_rate": 0.0,
+    "pre_verify_hallucination_rate": 0.0,
+    "quality": 0.0,
+    "cost_per_answer_usd": 0.0,
+    "total_judge_cost_usd": 0.0,
+    "p50_latency_ms": 0.0,
+    "p95_latency_ms": 0.0
+  },
+  "holdout": {
+    "n_scenarios": 8,
+    "accuracy": 0.4167,
+    "hallucination_rate": 0.0278,
+    "pre_verify_hallucination_rate": 0.075,
+    "quality": 0.4051,
+    "cost_per_answer_usd": 0.002271,
+    "total_judge_cost_usd": 0.010318,
+    "p50_latency_ms": 6909.0,
+    "p95_latency_ms": 8970.4
+  }
+}

@@ -24,6 +24,8 @@ cp .env.example .env
 docker compose up
 ```
 
+Open **`http://localhost:8000`** for the web workbench (Compliance Planner, zero-LLM Corpus & Search, and Models & Budget dashboard) or **`http://localhost:8000/docs`** for Swagger UI.
+
 Send a request:
 
 ```bash
@@ -37,6 +39,13 @@ Keyless demo with the built-in fake OpenAI + Anthropic server:
 ```bash
 docker compose --profile test up
 ```
+
+### API Endpoints
+- `GET /` — Single-page Compliance Planner web UI
+- `POST /v1/plan` — Grounded compliance `plan`, `not_allowed`, `open_questions`, and `usage`
+- `GET /v1/corpus` — Document status, page/chunk counts, and missing external references
+- `GET /v1/search?q=...&family=algo|nnf|ra` — Zero-LLM hybrid status-aware search
+- `GET /v1/usage`, `GET /v1/config`, `GET /healthz`, `GET /readyz` — Telemetry and probes
 
 ## Configuring Models and Keys
 
@@ -89,6 +98,11 @@ uv pip install ./client && uv run pytest client/tests                         # 
 - **Quality**: `accuracy * (1 - hallucination_rate)`.
 - **Cost per answer**: Sum of `(provider-reported input/output tokens * configured prices)` over pipeline calls (`analyze`, `draft`, `verify`), counting cache hits at their original token cost. Judge spend is tracked separately.
 - **Latency**: Retrieval time plus sum of original LLM call latencies (`p50` and `p95`). Run `planner eval --no-cache` for uncached wall-clock latency.
+
+**Live Groq Holdout Verification (`reports/eval_live_holdout.json`, N = 8):**
+With `analyze=groq-qwen-27b`, `draft=groq-oss-120b`, `verify=groq-oss-20b` ([config/selected.yaml](config/selected.yaml)):
+- `accuracy = 0.4167`, `hallucination_rate = 0.0278` (vs `pre_verify = 0.075`), `quality = 0.4051`, `must_not_say_hit = 0/8`
+- `cost_per_answer_usd = $0.002271`, `p50_latency_ms = 6909 ms`, `p95_latency_ms = 8970 ms`
 
 ## Optional Observability (LangSmith)
 

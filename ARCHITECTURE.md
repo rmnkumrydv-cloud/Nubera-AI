@@ -923,6 +923,7 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done (evidence required)
 |---|---|---|---|
 | Doc 16 IBT/RMS rules | Plain PDF text extracted struck-through deleted redline sections (`1.1.2.4`) and merged TOC page numbers (`4642`) | Manual span/drawing inspection of Doc 16 | Added `prep/redline.py` char-level horizontal strike-line filter (`0.35 <= rel_y <= 0.72`), removing 3,945 deleted tokens (`test_doc16_redlines_and_merged_page_refs_removed`) |
 | S04 / Invented quote check | Superseded Doc 06 point 6 (`CMM/SOC2`) competed with Doc 08 (`ISO 27001:2022` 3-mo provisional), and fabricated draft quotes could pass unverified | Retrieval currency test + synthetic hallucination test | Added `data/status.yaml` section override (`06 -> 08`) and `pipeline/verify.py` deterministic quote check + batched LLM verdict (`test_invented_quote_dropped_and_logged`) |
+| Live Groq holdout quotes (`S04`/`S07`/`S10`/`S22`) | Valid citations dropped (`37.7%` pre-verify miss) when draft used `\u2011` non-breaking hyphens, `...` ellipses, or table rows without pipes | Live `planner eval --split holdout` inspection (`reports/eval_live_holdout.csv`) | Added `\u2010`/`\u2011` dash normalization, pipe-collapsed table matching, and ordered ellipsis-segment verification (`verify.py`) + `draft.md` `v2`; pre-verify dropped to `7.5%`, post-verify `2.8%`, holdout accuracy rose `0.292 -> 0.417` |
 
 ### Decision log
 | Decision | Reason |
@@ -933,7 +934,8 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done (evidence required)
 | G0 Docker & CI check deferred | `docker compose up` failed because Docker Desktop Linux engine pipe is not running; `docker compose config` and local `uvicorn` `/healthz` passed. GitHub remote not yet added for CI run |
 
 ### Open questions / blockers
-- [ ] Copy real Groq limits and prices from your console into `config/models.yaml`.
+- [x] Copy accessible Groq models and limits into `config/models.yaml` (`groq-oss-20b`, `groq-qwen-27b`, `groq-oss-120b`) and verify live `/v1/plan` + `eval --split holdout`.
+- [ ] Verify token prices against your Groq billing dashboard (`groq-qwen-27b` price marked as assumption).
 
 ## 17. Submission checklist
 
