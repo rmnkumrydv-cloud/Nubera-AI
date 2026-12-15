@@ -1,0 +1,12 @@
+# Multi-bucket Groq step assignment so analyze, draft, and verify each hit
+# a separate 8,000 TPM rate-limit bucket instead of stalling 60s between steps.
+steps:
+  analyze:
+    model: groq-qwen-27b
+    fallbacks: [groq-oss-20b, groq-oss-120b]
+  draft:
+    model: groq-oss-120b
+    fallbacks: [groq-oss-20b, groq-qwen-27b]
+  verify:
+    model: groq-oss-20b
+    fallbacks: [groq-qwen-27b, groq-oss-120b]
