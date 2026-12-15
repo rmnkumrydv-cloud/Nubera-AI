@@ -9,7 +9,7 @@ from planner.pipeline.context import RequestContext
 from planner.retrieve.rerank import RetrievalPack
 from planner.schemas import Analysis, Chunk, Draft
 
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 _PROMPT_PATH = Path(__file__).parent / "prompts" / "draft.md"
 
 

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
+from dotenv import load_dotenv
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -39,4 +41,6 @@ class Settings(BaseSettings):
 
 def get_settings() -> Settings:
     """Return a freshly loaded Settings instance."""
+    if "PYTEST_CURRENT_TEST" not in os.environ:
+        load_dotenv(override=False)
     return Settings()

@@ -215,3 +215,38 @@ def test_fuzzy_quote_recovery_replaces_with_exact_source_text() -> None:
     assert normalize_quote_text(recovered) in normalize_quote_text(src)
     # Verify JSON serializability of chunks wasn't altered
     assert json.dumps({"recovered": recovered})
+
+
+def test_quote_matcher_handles_nonbreaking_hyphen_ellipsis_and_tables() -> None:
+    chunk_text = (
+        "Trading Members and Algo Providers must not, under any circumstances, provide Static IP "
+        "access to retail clients who do not fall under the category of "
+        "\u2018Tech-savvy Retail Investors\u2019."
+    )
+    nb_ellipsis = (
+        "Trading Members and Algo Providers must not ... provide Static IP access to retail "
+        "clients who do not fall under the category of \u2018Tech\u2011savvy Retail Investors\u2019"
+    )
+    matched = match_quote_in_chunk(nb_ellipsis, chunk_text)
+    assert matched is not None
+    assert "Tech-savvy Retail Investors" in matched
+
+    # Fabricated ellipsis segment must still be rejected
+    assert (
+        match_quote_in_chunk(
+            "Trading Members and Algo Providers ... invented penalty clause",
+            chunk_text,
+        )
+        is None
+    )
+
+    table_chunk = (
+        "| Undertaking not obtained by Trading Member | Rs. 5,000/- per client | 2nd time |"
+    )
+    assert (
+        match_quote_in_chunk(
+            "Undertaking not obtained by Trading Member Rs. 5,000/- per client",
+            table_chunk,
+        )
+        is not None
+    )

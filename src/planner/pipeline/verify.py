@@ -60,27 +60,44 @@ class VerifyResult:
 
 
 def normalize_quote_text(text: str) -> str:
-    """Normalize case, quotes, dashes, line-break hyphenation, and whitespace."""
+    """Normalize case, quotes, dashes/non-breaking hyphens, line-break hyphenation, and spaces."""
     s = text.replace("\u2018", "'").replace("\u2019", "'")
     s = s.replace("\u201c", '"').replace("\u201d", '"')
-    s = s.replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
+    s = (
+        s.replace("\u2010", "-")
+        .replace("\u2011", "-")
+        .replace("\u2013", "-")
+        .replace("\u2014", "-")
+        .replace("\u2212", "-")
+        .replace("\u00ad", "-")
+    )
+    s = s.replace("\u00a0", " ").replace("\u202f", " ")
     s = re.sub(r"(\w)-\s+(\w)", r"\1\2", s)
     s = re.sub(r"\s+", " ", s).strip().lower()
     return s
 
 
-def match_quote_in_chunk(quote: str, chunk_text: str) -> str | None:
-    """Return exact source substring if quote matches normalized or >=0.92 fuzzy window."""
+def _strip_table_pipes(text: str) -> str:
+    """Collapse markdown table cell pipes into spaces for normalized matching."""
+    return re.sub(r"\s*\|\s*", " ", text)
+
+
+def _match_single_segment(quote: str, chunk_text: str) -> str | None:
+    """Match a contiguous quote segment (without ellipsis) against chunk_text."""
     norm_q = normalize_quote_text(quote)
     if len(norm_q) < 4:
         return None
 
-    # Build character-level mapping from normalized chunk text back to original chunk_text
     norm_src = normalize_quote_text(chunk_text)
     if norm_q in norm_src:
-        # Recover exact slice from chunk_text by word/regex or token alignment
         exact = _recover_exact_substring(quote, chunk_text)
         return exact if exact is not None else quote.strip()
+
+    if "|" in chunk_text:
+        flat_chunk = _strip_table_pipes(chunk_text)
+        if normalize_quote_text(_strip_table_pipes(quote)) in normalize_quote_text(flat_chunk):
+            exact_flat = _recover_exact_substring(_strip_table_pipes(quote), flat_chunk)
+            return exact_flat if exact_flat is not None else quote.strip()
 
     # Fuzzy sliding window over word spans in chunk_text
     words = list(re.finditer(r"\S+", chunk_text))
@@ -109,8 +126,43 @@ def match_quote_in_chunk(quote: str, chunk_text: str) -> str | None:
     return None
 
 
+def match_quote_in_chunk(quote: str, chunk_text: str) -> str | None:
+    """Return exact source substring if quote matches normalized, ellipsis-segmented, or fuzzy."""
+    if "..." in quote or "\u2026" in quote:
+        raw_parts = [p.strip() for p in re.split(r"\s*(?:\.\.\.|\u2026)\s*", quote) if p.strip()]
+        if len(raw_parts) >= 2 and all(len(normalize_quote_text(p)) >= 4 for p in raw_parts):
+            matched_parts: list[str] = []
+            cursor = 0
+            for part in raw_parts:
+                sub_match = _match_single_segment(part, chunk_text[cursor:])
+                if sub_match is None:
+                    return None
+                pos = chunk_text.find(sub_match, cursor)
+                if pos >= 0:
+                    cursor = pos + len(sub_match)
+                matched_parts.append(sub_match)
+            return " ... ".join(matched_parts)
+        return None
+
+    return _match_single_segment(quote, chunk_text)
+
+
+def _word_to_regex(word: str) -> str:
+    parts: list[str] = []
+    for ch in word:
+        if ch in {"-", "\u2010", "\u2011", "\u2013", "\u2014", "\u2212", "\u00ad"}:
+            parts.append(r"[-\u2010\u2011\u2013\u2014\u2212\u00ad]?")
+        elif ch in {"'", "\u2018", "\u2019"}:
+            parts.append(r"['\u2018\u2019]")
+        elif ch in {'"', "\u201c", "\u201d"}:
+            parts.append(r'["\u201c\u201d]')
+        else:
+            parts.append(re.escape(ch))
+    return "".join(parts)
+
+
 def _recover_exact_substring(quote: str, chunk_text: str) -> str | None:
-    words = [re.escape(w) for w in quote.strip().split() if w]
+    words = [_word_to_regex(w) for w in quote.strip().split() if w]
     if not words:
         return None
     pattern = r"\s+".join(words)
