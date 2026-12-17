@@ -41,6 +41,8 @@ class OpenAIChatAdapter:
         json_schema: dict[str, Any] | None = None,
         schema_name: str = "response",
         override_response_format: str | None = None,
+        include_temperature: bool = True,
+        token_param_name: str = "max_tokens",
     ) -> LLMResult:
         url = f"{model.base_url.rstrip('/')}/chat/completions"
         api_key = model.resolve_api_key()
@@ -52,9 +54,10 @@ class OpenAIChatAdapter:
         body: dict[str, Any] = {
             "model": model.model,
             "messages": messages,
-            "temperature": 0,
-            "max_tokens": max_tokens,
+            token_param_name: max_tokens,
         }
+        if include_temperature:
+            body["temperature"] = 0
 
         rf_mode = override_response_format or model.response_format
         if rf_mode == "json_schema" and json_schema is not None:

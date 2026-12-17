@@ -8,11 +8,11 @@ models:
     limits:
       requests_per_minute: 30
       tokens_per_minute: 8000
-      requests_per_day: 1000
+      requests_per_day: 100
       tokens_per_day: 200000
     response_format: json_object
     extra_body: {reasoning_effort: low}
-    max_output_tokens: {analyze: 700, draft: 1600, verify: 700}
+    max_output_tokens: {analyze: 700, draft: 1900, verify: 700}
     timeout_s: 30
 
   - id: groq-qwen-27b
@@ -24,10 +24,10 @@ models:
     limits:
       requests_per_minute: 30
       tokens_per_minute: 8000
-      requests_per_day: 1000
+      requests_per_day: 100
       tokens_per_day: 200000
     response_format: json_object
-    max_output_tokens: {analyze: 700, draft: 1600, verify: 700}
+    max_output_tokens: {analyze: 700, draft: 950, verify: 700}
     timeout_s: 30
 
   - id: groq-oss-120b
@@ -39,11 +39,11 @@ models:
     limits:
       requests_per_minute: 30
       tokens_per_minute: 8000
-      requests_per_day: 1000
+      requests_per_day: 100
       tokens_per_day: 200000
     response_format: json_object
     extra_body: {reasoning_effort: low}
-    max_output_tokens: {analyze: 700, draft: 1600, verify: 700}
+    max_output_tokens: {analyze: 700, draft: 1900, verify: 700}
     timeout_s: 30
 
   # Example Anthropic entry (reviewers may enable; contract-tested via fake server)

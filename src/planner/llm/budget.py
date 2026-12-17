@@ -157,6 +157,7 @@ class BudgetLedger:
         input_tokens: int,
         output_tokens: int,
         actual_micro: int,
+        record_model_used: bool = True,
     ) -> None:
         """Settle a reservation with actual cost and persist atomically to SQLite."""
         async with self._lock:
@@ -171,7 +172,8 @@ class BudgetLedger:
             req.spent_micro += actual_micro
             req.input_tokens += input_tokens
             req.output_tokens += output_tokens
-            req.models_used.append((step, model_id))
+            if record_model_used:
+                req.models_used.append((step, model_id))
 
             self._conn.execute(
                 """

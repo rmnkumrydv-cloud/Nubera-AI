@@ -24,8 +24,8 @@ class Settings(BaseSettings):
     index_dir: Path = Path("data/index")
     state_dir: Path = Path("data/state")
 
-    total_budget_usd: float = 5.00
-    max_cost_per_request_usd: float = 0.05
+    total_budget_usd: float = 10.00
+    max_cost_per_request_usd: float = 0.50
     request_timeout_s: float = 120.0
     llm_max_attempts_per_model: int = 2
     max_concurrent_pipelines: int = 50

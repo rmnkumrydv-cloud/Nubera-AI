@@ -140,6 +140,14 @@ class ModelLimiter:
                 fut.set_result(None)
                 break
 
+    async def peek_wait(self, est_tokens: int) -> float:
+        """Return estimated wait in seconds without enqueuing."""
+        async with self._lock:
+            wait = self._compute_wait(self._clock(), est_tokens)
+            if self._waiters:
+                return max(5.0, wait)
+            return wait
+
     async def acquire(self, est_tokens: int, deadline: float) -> RateLimitTicket:
         """Wait in FIFO order until capacity is available or deadline is exceeded."""
         loop = asyncio.get_running_loop()

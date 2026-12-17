@@ -103,14 +103,27 @@ class LLMRouter:
         self.breakers: dict[str, CircuitBreaker] = {
             mid: CircuitBreaker(clock=clock) for mid in models
         }
+        self._model_caps: dict[str, dict[str, Any]] = {}
+
+    @staticmethod
+    def _effective_max_out(
+        cfg: ModelConfig, step: str, est_in: int, tpm_cap: int
+    ) -> int:
+        max_out = cfg.max_tokens_for_step(step)
+        if (
+            not cfg.has_explicit_max_tokens(step)
+            and est_in + 800 <= tpm_cap < est_in + max_out
+        ):
+            return max(800, tpm_cap - est_in)
+        return max_out
 
     def is_eligible(self, model_id: str, step: str, est_input_tokens: int) -> bool:
         cfg = self.models.get(model_id)
         limiter = self.limiters.get(model_id)
         if cfg is None or limiter is None:
             return False
-        worst_tokens = est_input_tokens + cfg.max_tokens_for_step(step)
-        return limiter.worst_case_fits(worst_tokens)
+        max_out = self._effective_max_out(cfg, step, est_input_tokens, limiter.tpm_cap)
+        return limiter.worst_case_fits(est_input_tokens + max_out)
 
     def _adapter_for(self, cfg: ModelConfig) -> OpenAIChatAdapter | AnthropicMessagesAdapter:
         return self._openai if cfg.api == "openai" else self._anthropic
@@ -135,11 +148,50 @@ class LLMRouter:
         saw_rate_limit = False
         saw_upstream_error = False
 
-        for cand_idx, model_id in enumerate(candidates):
+        # Reorder candidates only when primary wait is severe and a fallback is idle
+        ordered_candidates = list(candidates)
+        if len(ordered_candidates) > 1:
+            primary_id = ordered_candidates[0]
+            p_cfg = self.models.get(primary_id)
+            p_lim = self.limiters.get(primary_id)
+            p_brk = self.breakers.get(primary_id)
+            rem_total = max(1.0, deadline - self._clock())
+            if p_cfg and p_lim and p_brk and p_brk.allow_request():
+                p_in = estimate_messages_tokens(
+                    messages, margin=p_cfg.token_estimate_margin or 1.15
+                )
+                p_est = p_in + self._effective_max_out(p_cfg, step, p_in, p_lim.tpm_cap)
+                p_wait = await p_lim.peek_wait(p_est)
+                # Spill only when primary wait threatens deadline or exceeds queue threshold
+                if p_wait > 58.0 or (p_wait > 2.0 and (rem_total - p_wait) < 30.0):
+                    idle: list[str] = []
+                    busy: list[str] = []
+                    for mid in ordered_candidates:
+                        mcfg = self.models.get(mid)
+                        mlim = self.limiters.get(mid)
+                        mbrk = self.breakers.get(mid)
+                        if mcfg and mlim and mbrk and mbrk.is_open is False:
+                            m_in = estimate_messages_tokens(
+                                messages, margin=mcfg.token_estimate_margin or 1.15
+                            )
+                            m_est = m_in + self._effective_max_out(
+                                mcfg, step, m_in, mlim.tpm_cap
+                            )
+                            if (
+                                mlim.worst_case_fits(m_est)
+                                and await mlim.peek_wait(m_est) <= 2.0
+                            ):
+                                idle.append(mid)
+                                continue
+                        busy.append(mid)
+                    if idle:
+                        ordered_candidates = [*idle, *busy]
+
+        for cand_idx, model_id in enumerate(ordered_candidates):
             cfg = self.models.get(model_id)
             if cfg is None:
                 continue
-            fallback_used = cand_idx > 0
+            fallback_used = model_id != candidates[0]
             breaker = self.breakers[model_id]
             limiter = self.limiters[model_id]
 
@@ -149,7 +201,7 @@ class LLMRouter:
 
             margin = cfg.token_estimate_margin or 1.15
             est_in = estimate_messages_tokens(messages, margin=margin)
-            max_out = cfg.max_tokens_for_step(step)
+            max_out = self._effective_max_out(cfg, step, est_in, limiter.tpm_cap)
             worst_tokens = est_in + max_out
 
             if not limiter.worst_case_fits(worst_tokens):
@@ -207,10 +259,20 @@ class LLMRouter:
                         )
 
             adapter = self._adapter_for(cfg)
-            override_rf: str | None = None
+            caps = self._model_caps.setdefault(
+                model_id,
+                {
+                    "override_rf": None,
+                    "include_temperature": True,
+                    "token_param_name": "max_tokens",
+                },
+            )
             model_unhealthy = False
+            has_more_candidates = cand_idx + 1 < len(ordered_candidates)
 
-            for attempt in range(self.max_attempts_per_model):
+            attempt = 0
+            param_adaptations = 0
+            while attempt < self.max_attempts_per_model:
                 now = self._clock()
                 remaining = deadline - now
                 if remaining <= 0:
@@ -231,7 +293,10 @@ class LLMRouter:
 
                 provider = infer_ls_provider(cfg.api, cfg.base_url)
                 try:
-                    call_timeout = min(cfg.timeout_s, max(0.1, deadline - self._clock()))
+                    rem_after_wait = max(0.1, deadline - self._clock())
+                    call_timeout = min(cfg.timeout_s, rem_after_wait)
+                    if has_more_candidates and rem_after_wait > 4.0:
+                        call_timeout = min(call_timeout, max(2.0, rem_after_wait * 0.55))
                     with trace_block(
                         name=f"llm:{provider}",
                         run_type="llm",
@@ -245,7 +310,9 @@ class LLMRouter:
                             timeout_s=call_timeout,
                             json_schema=json_schema,
                             schema_name=schema_name,
-                            override_response_format=override_rf,
+                            override_response_format=caps["override_rf"],
+                            include_temperature=bool(caps["include_temperature"]),
+                            token_param_name=str(caps["token_param_name"]),
                         )
                         attach_llm_usage(
                             llm_run,
@@ -265,14 +332,42 @@ class LLMRouter:
                         fallback_used=fallback_used,
                         detail=exc.message,
                     )
-                    if exc.status_code == 400 and override_rf != "none":
-                        logger.warning(
-                            "Model %s returned 400 with response_format; retrying with none",
-                            model_id,
-                        )
-                        await limiter.release(ticket)
-                        override_rf = "none"
-                        continue
+                    if exc.status_code == 400 and param_adaptations < 3:
+                        err_low = f"{exc.message} {exc.body}".lower()
+                        adapted = False
+                        if (
+                            "max_completion_tokens" in err_low
+                            and caps["token_param_name"] != "max_completion_tokens"
+                        ):
+                            caps["token_param_name"] = "max_completion_tokens"
+                            adapted = True
+                        if "temperature" in err_low and caps["include_temperature"]:
+                            caps["include_temperature"] = False
+                            adapted = True
+                        if caps["override_rf"] != "none" and (
+                            not adapted
+                            or any(
+                                kw in err_low
+                                for kw in (
+                                    "response_format",
+                                    "json_schema",
+                                    "json_object",
+                                    "prefill",
+                                    "assistant",
+                                )
+                            )
+                        ):
+                            caps["override_rf"] = "none"
+                            adapted = True
+                        if adapted:
+                            logger.warning(
+                                "Model %s returned 400; adapting params (%s) and retrying",
+                                model_id,
+                                caps,
+                            )
+                            await limiter.release(ticket)
+                            param_adaptations += 1
+                            continue
                     if exc.status_code in NON_RETRYABLE_4XX:
                         logger.error(
                             "Non-retryable %d from %s: %s",
@@ -294,6 +389,7 @@ class LLMRouter:
                             delay = compute_backoff_s(attempt, retry_after=ra)
                             if self._clock() + delay < deadline:
                                 await self._sleep(delay)
+                                attempt += 1
                                 continue
                         break
                     if exc.status_code in RETRYABLE_STATUS_CODES:
@@ -303,6 +399,7 @@ class LLMRouter:
                             delay = compute_backoff_s(attempt)
                             if self._clock() + delay < deadline:
                                 await self._sleep(delay)
+                                attempt += 1
                                 continue
                         model_unhealthy = True
                         break
@@ -311,7 +408,21 @@ class LLMRouter:
                     model_unhealthy = True
                     break
                 except (httpx.TimeoutException, TimeoutError) as exc:
-                    await self.ledger.release(budget_ctx, res)
+                    if isinstance(exc, httpx.ConnectTimeout):
+                        await self.ledger.release(budget_ctx, res)
+                        await limiter.release(ticket)
+                    else:
+                        timeout_cost = compute_cost_micro(cfg, est_in, 0)
+                        await self.ledger.commit(
+                            req=budget_ctx,
+                            res=res,
+                            model_id=model_id,
+                            step=f"{step}:timeout",
+                            input_tokens=est_in,
+                            output_tokens=0,
+                            actual_micro=timeout_cost,
+                            record_model_used=False,
+                        )
                     log_llm_call(
                         request_id=budget_ctx.request_id,
                         model=model_id,
@@ -323,11 +434,7 @@ class LLMRouter:
                     )
                     saw_timeout = True
                     last_error = exc
-                    if attempt + 1 < self.max_attempts_per_model:
-                        delay = compute_backoff_s(attempt)
-                        if self._clock() + delay < deadline:
-                            await self._sleep(delay)
-                            continue
+                    # Fail over immediately when a model hangs instead of retrying 30s again
                     model_unhealthy = True
                     break
                 except (httpx.ConnectError, httpx.RemoteProtocolError, httpx.HTTPError) as exc:
@@ -348,6 +455,7 @@ class LLMRouter:
                         delay = compute_backoff_s(attempt)
                         if self._clock() + delay < deadline:
                             await self._sleep(delay)
+                            attempt += 1
                             continue
                     model_unhealthy = True
                     break
@@ -407,8 +515,24 @@ class LLMRouter:
                                     timeout_s=rep_timeout,
                                     json_schema=json_schema,
                                     schema_name=schema_name,
-                                    override_response_format=override_rf,
+                                    override_response_format=caps["override_rf"],
+                                    include_temperature=bool(caps["include_temperature"]),
+                                    token_param_name=str(caps["token_param_name"]),
                                 )
+                            except (httpx.TimeoutException, TimeoutError):
+                                if isinstance(rep_res, object):
+                                    rep_to_cost = compute_cost_micro(cfg, rep_est, 0)
+                                    await self.ledger.commit(
+                                        req=budget_ctx,
+                                        res=rep_res,
+                                        model_id=model_id,
+                                        step=f"{step}:repair:timeout",
+                                        input_tokens=rep_est,
+                                        output_tokens=0,
+                                        actual_micro=rep_to_cost,
+                                        record_model_used=False,
+                                    )
+                                raise
                             except BaseException:
                                 await self.ledger.release(budget_ctx, rep_res)
                                 raise
@@ -433,15 +557,36 @@ class LLMRouter:
                             total_lat += rep_llm.latency_ms
                             total_cost += rep_cost
                             parsed = self._validate_output(final_text, response_model)
-                        except (RateLimitWaitExceeded, BudgetExceeded):
+                        except BudgetExceeded:
                             raise
+                        except RateLimitWaitExceeded as rl_exc:
+                            saw_rate_limit = True
+                            last_retry_after = max(last_retry_after, rl_exc.retry_after)
+                            last_error = rl_exc
+                            break
                         except Exception as rep_exc:
                             last_error = rep_exc
                             parsed = None
 
                 if response_model is not None and parsed is None:
+                    log_llm_call(
+                        request_id=budget_ctx.request_id,
+                        model=model_id,
+                        step=step,
+                        attempt=attempt + 1,
+                        status="invalid_json",
+                        input_tokens=total_in,
+                        output_tokens=total_out,
+                        cost_usd=micro_to_usd(total_cost),
+                        latency_ms=total_lat,
+                        fallback_used=fallback_used,
+                        cache_hit=False,
+                    )
                     saw_upstream_error = True
                     last_error = ValueError(f"Model {model_id} produced invalid schema output")
+                    if attempt + 1 < self.max_attempts_per_model and self._clock() < deadline:
+                        attempt += 1
+                        continue
                     model_unhealthy = True
                     break
 

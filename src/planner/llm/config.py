@@ -13,9 +13,9 @@ from pydantic import BaseModel, Field, model_validator
 logger = logging.getLogger(__name__)
 
 DEFAULT_STEP_MAX_OUTPUT_TOKENS: dict[str, int] = {
-    "analyze": 400,
-    "draft": 1500,
-    "verify": 500,
+    "analyze": 1000,
+    "draft": 4096,
+    "verify": 1000,
 }
 
 
@@ -47,6 +47,16 @@ class ModelConfig(BaseModel):
     extra_body: dict[str, Any] = Field(default_factory=dict)
     token_estimate_margin: float | None = Field(default=None, gt=0)
     exact_token_count: bool = False
+    explicit_output_steps: set[str] = Field(default_factory=set, exclude=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _capture_explicit_steps(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "explicit_output_steps" not in data:
+            raw_max = data.get("max_output_tokens") or {}
+            if isinstance(raw_max, dict):
+                return {**data, "explicit_output_steps": set(raw_max.keys())}
+        return data
 
     @model_validator(mode="after")
     def _fill_defaults(self) -> ModelConfig:
@@ -56,6 +66,9 @@ class ModelConfig(BaseModel):
         if self.token_estimate_margin is None:
             self.token_estimate_margin = 1.30 if self.api == "anthropic" else 1.15
         return self
+
+    def has_explicit_max_tokens(self, step: str) -> bool:
+        return step in self.explicit_output_steps
 
     def max_tokens_for_step(self, step: str) -> int:
         return self.max_output_tokens.get(step, 1000)

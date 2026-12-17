@@ -316,3 +316,110 @@ async def test_router_retries_fallbacks_errors_and_cache(
     finally:
         cache.close()
         ledger.close()
+
+
+@pytest.mark.asyncio
+async def test_router_adapts_reasoning_params_and_accounts_timeout_cost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify #5 parameter adaptation, #8 fast hang failover, and #9 sent-timeout accounting."""
+    import json as _json
+
+    import respx
+
+    monkeypatch.setenv("FAKE_REASONING_KEY", "k")
+    seen_bodies: list[dict[str, object]] = []
+    ledger = BudgetLedger(tmp_path / "ledger_r.db", total_budget_usd=5.0)
+    models = {
+        "m-strict-oa": _make_model("m-strict-oa", "o-reason", timeout_s=5.0, rf="json_object"),
+        "m-hang": _make_model("m-hang", "hang-model", timeout_s=0.05),
+        "m-backup": _make_model("m-backup", "backup-model", timeout_s=5.0),
+    }
+
+    with respx.mock(assert_all_called=False) as mock:
+        def oa_handler(request: httpx.Request) -> httpx.Response:
+            body = _json.loads(request.content.decode("utf-8"))
+            seen_bodies.append(body)
+            if "temperature" in body:
+                return httpx.Response(
+                    400,
+                    json={"error": {"message": "Unsupported parameter: 'temperature'"}},
+                )
+            if "max_tokens" in body:
+                return httpx.Response(
+                    400,
+                    json={
+                        "error": {"message": "Use 'max_completion_tokens' instead of max_tokens"}
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": '{"actors":["a"],"activities":["b"],'
+                    '"facts_given":[],"facts_missing":[],"queries":["q1","q2"],"families":["algo"]}'}}],
+                    "usage": {"prompt_tokens": 20, "completion_tokens": 15},
+                },
+            )
+
+        def hang_handler(request: httpx.Request) -> httpx.Response:
+            seen_bodies.append(_json.loads(request.content.decode("utf-8")))
+            raise httpx.ReadTimeout("upstream hung after request sent", request=request)
+
+        def ok_handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": '{"actors":["ok"],"activities":["b"],'
+                    '"facts_given":[],"facts_missing":[],"queries":["q1","q2"],"families":["algo"]}'}}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 10},
+                },
+            )
+
+        mock.post("http://fake-llm/v1/chat/completions").mock(
+            side_effect=lambda req: (
+                hang_handler(req)
+                if _json.loads(req.content)["model"] == "hang-model"
+                else (
+                    ok_handler(req)
+                    if _json.loads(req.content)["model"] == "backup-model"
+                    else oa_handler(req)
+                )
+            )
+        )
+
+        async with httpx.AsyncClient() as client:
+            router = LLMRouter(
+                models=models,
+                client=client,
+                ledger=ledger,
+                max_attempts_per_model=2,
+            )
+            msgs = [{"role": "user", "content": "check compliance"}]
+            ctx1 = RequestBudgetState(request_id="req-adapt", cap_micro=usd_to_micro(1.0))
+            res1 = await router.call(
+                "analyze", msgs, ctx1, ["m-strict-oa"], deadline=1e12, response_model=Analysis
+            )
+            assert res1.model_id == "m-strict-oa"
+            assert "temperature" not in seen_bodies[-1]
+            assert "max_completion_tokens" in seen_bodies[-1]
+            # Verify default draft max_tokens raised to 4096 for minimal config
+            assert models["m-strict-oa"].max_tokens_for_step("draft") == 4096
+
+            # Hang failover: m-hang is called ONCE (no 2nd attempt), commits sent input cost,
+            # keeps limiter window entry, and m-backup finishes immediately.
+            ctx2 = RequestBudgetState(request_id="req-hang", cap_micro=usd_to_micro(1.0))
+            hang_calls_before = sum(1 for b in seen_bodies if b.get("model") == "hang-model")
+            res2 = await router.call(
+                "analyze",
+                msgs,
+                ctx2,
+                ["m-hang", "m-backup"],
+                deadline=1e12,
+                response_model=Analysis,
+            )
+            hang_calls_after = sum(1 for b in seen_bodies if b.get("model") == "hang-model")
+            assert res2.model_id == "m-backup"
+            assert hang_calls_after - hang_calls_before == 1
+            assert ctx2.spent_micro > res2.cost_micro_usd
+            assert len(router.limiters["m-hang"]._min_window) == 1
+    ledger.close()

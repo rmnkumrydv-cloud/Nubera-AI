@@ -29,8 +29,10 @@ class AnthropicMessagesAdapter:
         json_schema: dict[str, Any] | None = None,
         schema_name: str = "response",
         override_response_format: str | None = None,
+        include_temperature: bool = True,
+        token_param_name: str = "max_tokens",
     ) -> LLMResult:
-        del json_schema, schema_name  # Anthropic JSON enforced via instruction + '{' prefill
+        del json_schema, schema_name, token_param_name  # JSON enforced via '{' prefill/prompt
         base = model.base_url.rstrip("/")
         url = f"{base}/messages" if base.endswith("/v1") else f"{base}/v1/messages"
         api_key = model.resolve_api_key()
@@ -59,9 +61,10 @@ class AnthropicMessagesAdapter:
         body: dict[str, Any] = {
             "model": model.model,
             "max_tokens": max_tokens,
-            "temperature": 0,
             "messages": convo,
         }
+        if include_temperature:
+            body["temperature"] = 0
         if system_parts:
             body["system"] = "\n\n".join(system_parts)
 

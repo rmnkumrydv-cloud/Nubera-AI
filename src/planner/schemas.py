@@ -40,7 +40,7 @@ class DraftCitation(BaseModel):
     """Citation emitted by the draft LLM referencing a retrieved chunk_id."""
 
     chunk_id: str
-    quote: str = Field(max_length=300)
+    quote: str = Field(max_length=600)
 
 
 class DraftPlanItem(BaseModel):
@@ -63,9 +63,9 @@ class OpenQuestion(BaseModel):
 class Draft(BaseModel):
     """Raw structured output from the draft step prior to deterministic/LLM verification."""
 
-    plan: list[DraftPlanItem]
-    not_allowed: list[DraftNotAllowed]
-    open_questions: list[OpenQuestion]
+    plan: list[DraftPlanItem] = Field(default_factory=list)
+    not_allowed: list[DraftNotAllowed] = Field(default_factory=list)
+    open_questions: list[OpenQuestion] = Field(default_factory=list)
 
 
 class Citation(BaseModel):
