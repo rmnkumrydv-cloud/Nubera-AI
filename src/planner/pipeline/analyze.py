@@ -11,7 +11,7 @@ from planner.pipeline.context import RequestContext
 from planner.schemas import Analysis
 
 logger = logging.getLogger(__name__)
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 _PROMPT_PATH = Path(__file__).parent / "prompts" / "analyze.md"
 
 

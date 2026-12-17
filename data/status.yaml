@@ -100,7 +100,7 @@ documents:
     authority_rank: 3
     status: in_force
     effective_from: "2026-04-30"
-    families: [nnf, algo]
+    families: [nnf]
     notes: "Current consolidated NNF circular; para 8.1.12 replaces old 8.1.1.12"
 
   "12":

@@ -6,6 +6,7 @@ Map business terminology to regulatory terminology:
 - "own Python strategy" / "custom code via API" -> tech-savvy retail client, static IP, undertaking
 - "hidden logic" / "proprietary strategy" -> black-box algo, Research Analyst registration
 - "tips" / "strategy seller" / "signals" -> Research Analyst (RA) regulations
+- When scenarios ask about onboarding, timelines, empanelment, order rates, API keys, or restrictions, include focused queries for turnaround time (TAT), Threshold Order Per Second (TOPS), API session/key rules, penalties, and explicit exceptions or provisos.
 
 Return ONLY a JSON object with these exact keys:
 {

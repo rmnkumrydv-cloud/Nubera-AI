@@ -35,7 +35,7 @@ def rerank_and_pack(
     k_per_query: int = 30,
     max_chunks: int = 10,
     max_per_doc: int = 3,
-    token_budget: int = 3500,
+    token_budget: int = 2600,
 ) -> RetrievalPack:
     """Merge multi-query hybrid results and enforce regulatory currency & packing rules."""
     combined_query = " ".join(queries)
@@ -102,24 +102,36 @@ def rerank_and_pack(
 
     # 3. Pull best-matching chunk(s) from replacement docs when a replaced doc matched
     if replacement_docs_needed:
+        existing_docs = {sc.chunk.doc_id for sc in active.values()}
         for rep_doc, orig_score in replacement_docs_needed.items():
+            if rep_doc in existing_docs:
+                continue
             best_reps = score_query_against_docs(
                 index, combined_query, {rep_doc}, top_n=2, q_vec=combined_vec
             )
             for rank_idx, rep_sc in enumerate(best_reps):
                 rcid = rep_sc.chunk.chunk_id
-                boosted = orig_score * (1.05 - 0.05 * rank_idx)
+                boosted = orig_score * (0.98 - 0.05 * rank_idx)
                 if rcid in active:
                     active[rcid].score = max(active[rcid].score, boosted)
                 else:
                     active[rcid] = ScoredChunk(chunk=rep_sc.chunk, score=boosted)
 
-    # 4. Authority boost + clarification slight discount
+    # 4. Authority boost + clarification discount + prevent giant manuals crowding circulars
+    fam_set_norm = set(families or ())
+    algo_requested = "algo" in fam_set_norm and fam_set_norm != {"nnf"}
     for sc in active.values():
         rank = sc.chunk.authority_rank
-        sc.score *= 1.0 + 0.04 * max(0, 5 - rank)
+        sc.score *= 1.0 + 0.05 * max(0, 5 - rank)
         if sc.chunk.status == "clarification":
             sc.score *= 0.92
+        n_doc_chunks = len(index.chunks_by_doc.get(sc.chunk.doc_id, []))
+        if algo_requested and sc.chunk.doc_id in {"11", "16"}:
+            # Prefer retail-algo-specific circulars over consolidated NNF/IBT manuals on algo runs
+            if not any(kw in query_lower for kw in ("market order", "ioc", "nnf", "8.1.12", "ibt")):
+                sc.score *= 0.85
+        elif n_doc_chunks > 100 and sc.chunk.doc_id != "14":
+            sc.score *= 0.94
 
     # 5. Family filter when confident (falls back if < 4 candidates remain)
     candidates = list(active.values())
@@ -143,11 +155,18 @@ def rerank_and_pack(
     used_tokens = 0
     selected_ids: set[str] = set()
 
+    def _doc_cap(did: str) -> int:
+        if len(index.chunks_by_doc.get(did, [])) > 60:
+            if did == "14" and fam_set_norm == {"ra"}:
+                return max_per_doc
+            return min(2, max_per_doc)
+        return max_per_doc
+
     for sc in candidates:
         if len(selected) >= max_chunks - 2:
             break
         did = sc.chunk.doc_id
-        if doc_counts.get(did, 0) >= max_per_doc:
+        if doc_counts.get(did, 0) >= _doc_cap(did):
             continue
         if used_tokens + sc.chunk.tokens > token_budget and selected:
             continue
@@ -155,6 +174,39 @@ def rerank_and_pack(
         selected_ids.add(sc.chunk.chunk_id)
         doc_counts[did] = doc_counts.get(did, 0) + 1
         used_tokens += sc.chunk.tokens
+
+    # 6b. Pull relevant same-page sibling chunks for top primary hits (avoids split-page omissions)
+    top_anchors = list(selected[:3])
+    for anchor in top_anchors:
+        if len(selected) >= max_chunks - 2:
+            break
+        did = anchor.chunk.doc_id
+        page = anchor.chunk.page
+        sib_indices = [
+            i
+            for i in index.chunks_by_doc.get(did, [])
+            if index.chunks[i].page == page and index.chunks[i].chunk_id not in selected_ids
+        ]
+        if not sib_indices:
+            continue
+        sib_scores = [
+            (i, float(index.embeddings[i] @ combined_vec))
+            for i in sib_indices
+        ]
+        sib_scores.sort(key=lambda x: x[1], reverse=True)
+        for sib_i, sim in sib_scores:
+            if len(selected) >= max_chunks - 2:
+                break
+            if sim < 0.35:
+                continue
+            sib_ch = index.chunks[sib_i]
+            if used_tokens + sib_ch.tokens > token_budget:
+                continue
+            selected.append(ScoredChunk(chunk=sib_ch, score=anchor.score * 0.95))
+            selected_ids.add(sib_ch.chunk_id)
+            doc_counts[did] = doc_counts.get(did, 0) + 1
+            used_tokens += sib_ch.tokens
+            break
 
     # 7. Add up to 2 amending/clarification neighbours for selected chunks
     neighbour_docs: list[str] = []
@@ -202,7 +254,7 @@ def rerank_and_pack(
         if cid in selected_ids:
             continue
         did = sc.chunk.doc_id
-        if doc_counts.get(did, 0) >= max_per_doc:
+        if doc_counts.get(did, 0) >= _doc_cap(did):
             continue
         if used_tokens + sc.chunk.tokens > token_budget:
             continue
@@ -212,6 +264,19 @@ def rerank_and_pack(
         used_tokens += sc.chunk.tokens
 
     final_chunks = [sc.chunk for sc in selected]
+
+    # Add explicit supersession notes when replacement docs (11 or 14) appear in final pack
+    final_docs = {ch.doc_id for ch in final_chunks}
+    if "14" in final_docs:
+        override_notes.append(
+            "14_SEBI_RA-Regulations_as-of-2026-10-10.pdf (w.e.f. 9 Nov 2026) "
+            "supersedes and replaces the older 2025 RA Regulations (Doc 13)."
+        )
+    if "11" in final_docs:
+        override_notes.append(
+            "11_NSE_2026-04-30_Trading-Software-Circular.pdf (30 Apr 2026) "
+            "supersedes and replaces the older April 2025 NNF circular (Doc 10)."
+        )
 
     # 8. Check missing references cited by selected chunks
     missing_notes: list[str] = []

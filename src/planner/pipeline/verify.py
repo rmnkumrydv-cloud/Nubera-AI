@@ -26,7 +26,7 @@ from planner.schemas import (
 )
 
 logger = logging.getLogger(__name__)
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v4"
 _PROMPT_PATH = Path(__file__).parent / "prompts" / "verify.md"
 FUZZY_QUOTE_THRESHOLD = 0.92
 
@@ -243,7 +243,12 @@ def _deterministic_filter(
                 DropRecord("plan", item.step, "", "", "item_dropped_no_surviving_citation")
             )
             continue
-        plan_kept.append((PlanItem(step=item.step, why=item.why, citations=cits), []))
+        plan_kept.append(
+            (
+                PlanItem(step=item.step, why=item.why, citations=cits),
+                [c.chunk_id for c in item.citations],
+            )
+        )
 
     na_kept: list[tuple[NotAllowed, list[str]]] = []
     for na in draft.not_allowed:
