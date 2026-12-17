@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,6 +34,8 @@ from planner.optimize.report import (
 from planner.optimize.screen import _combo_record, run_screening
 from planner.retrieve import RetrievalIndex, load_retrieval_index
 from planner.settings import Settings
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -89,6 +92,41 @@ async def run_optimize(
     selected_path = selected_out or settings.selected_config
     report_path = report_out or Path("reports/optimize.csv")
 
+    records: list[OptimizeComboRecord] = []
+    surviving_by_step: dict[str, list[str]] = {
+        s: list(runtime.active_models.keys()) for s in runtime.steps
+    }
+    chosen_combo: dict[str, str] = {
+        s: str(runtime.judge_model_id) for s in runtime.steps
+    }
+    final_quality = 0.0
+    final_cost = 0.0
+    meets_bar = False
+
+    def _checkpoint(recs: list[OptimizeComboRecord]) -> None:
+        if not recs:
+            return
+        write_optimize_csv(recs, report_path)
+        complete_recs = [
+            r for r in recs if r.n_scenarios > 0 and r.status in {"passed", "failed"}
+        ]
+        best = (
+            max(complete_recs, key=lambda r: (r.quality, -r.cost_per_answer_usd))
+            if complete_recs
+            else recs[0]
+        )
+        combo_pick = {"analyze": best.analyze, "draft": best.draft, "verify": best.verify}
+        write_selected_yaml(
+            out_path=selected_path,
+            combo=combo_pick,
+            surviving_by_step=surviving_by_step,
+            all_active=runtime.active_models,
+            min_quality=min_quality,
+            quality=best.quality,
+            cost_per_answer_usd=best.cost_per_answer_usd,
+            meets_bar=best.quality >= min_quality and best.status == "passed",
+        )
+
     try:
         router = LLMRouter(
             models=runtime.active_models,
@@ -105,8 +143,9 @@ async def run_optimize(
         eligible = eligible_models_by_step(
             runtime.active_models, runtime.steps, profiles, headroom=settings.limit_headroom
         )
+        surviving_by_step = {s: list(eligible[s]) for s in runtime.steps}
 
-        # 2. Per-step screening on 6-scenario subset
+        # 2. Per-step screening on 6-scenario subset (checkpoints after every combo)
         subset = select_screening_subset(eval_scenarios, size=6)
         screen_out = await run_screening(
             steps=runtime.steps,
@@ -121,8 +160,10 @@ async def run_optimize(
             page_texts=page_texts,
             chunk_lookup=chunk_lookup,
             min_quality=min_quality,
+            on_record=_checkpoint,
         )
         records = list(screen_out.records)
+        surviving_by_step = dict(screen_out.surviving_by_step)
         ref_cost = (
             screen_out.reference_record.cost_per_answer_usd
             if screen_out.reference_record is not None
@@ -181,11 +222,14 @@ async def run_optimize(
                     except RateLimitedError:
                         combo_status = "stopped_quota"
                         break
+                    except Exception as exc:
+                        logger.warning("Full combo %s failed on %s: %s", cid, sc.id, exc)
+                        combo_status = "failed"
+                        break
 
                     rows.append(row)
                     acc_sum += row.accuracy
                     remaining = n_total - (done_idx + 1)
-                    # Upper bound on final quality <= upper bound on final mean accuracy
                     max_possible_quality = (acc_sum + remaining * 1.0) / float(n_total)
                     if max_possible_quality < min_quality:
                         combo_status = "early_stopped"
@@ -202,6 +246,7 @@ async def run_optimize(
                         status=combo_status,
                     )
                     records.append(rec)
+                    write_optimize_csv(records, report_path)
                     if combo_status in {"stopped_budget", "stopped_quota"}:
                         break
                     continue
@@ -217,9 +262,14 @@ async def run_optimize(
                     status="passed" if passed else "failed",
                 )
                 records.append(rec)
-                if best_record is None or rec.quality > best_record.quality:
+                if (
+                    best_record is None
+                    or best_record.n_scenarios == 0
+                    or rec.quality > best_record.quality
+                ):
                     best_record = rec
                     best_combo = dict(combo)
+                write_optimize_csv(records, report_path)
                 if passed:
                     passing_record = rec
                     passing_combo = dict(combo)
@@ -236,7 +286,7 @@ async def run_optimize(
         write_selected_yaml(
             out_path=selected_path,
             combo=chosen_combo,
-            surviving_by_step=screen_out.surviving_by_step,
+            surviving_by_step=surviving_by_step,
             all_active=runtime.active_models,
             min_quality=min_quality,
             quality=final_quality,
@@ -256,6 +306,19 @@ async def run_optimize(
             report_path=report_path,
         )
     finally:
+        if records and not report_path.exists():
+            write_optimize_csv(records, report_path)
+        if records and not selected_path.exists():
+            write_selected_yaml(
+                out_path=selected_path,
+                combo=chosen_combo,
+                surviving_by_step=surviving_by_step,
+                all_active=runtime.active_models,
+                min_quality=min_quality,
+                quality=final_quality,
+                cost_per_answer_usd=final_cost,
+                meets_bar=meets_bar,
+            )
         if owns_client:
             await client.aclose()
         if cache is not None:

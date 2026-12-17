@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from planner.evals.dataset import EvalScenario
@@ -15,6 +17,7 @@ from planner.optimize.report import OptimizeComboRecord
 from planner.retrieve import RetrievalIndex
 
 SCREEN_MARGIN = 0.05
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -68,8 +71,9 @@ async def run_screening(
     page_texts: dict[tuple[str, int], str],
     chunk_lookup: dict[str, tuple[str, int, str]],
     min_quality: float,
+    on_record: Callable[[list[OptimizeComboRecord]], None] | None = None,
 ) -> ScreenOutput:
-    """Evaluate reference combo and per-step swaps on subset, pruning weak candidates."""
+    """Evaluate reference combo and per-step swaps on subset, pruning weak/failed candidates."""
     ref_combo: dict[str, str] = {}
     for step in steps:
         elig_models = {m: models[m] for m in eligible[step] if m in models}
@@ -93,13 +97,13 @@ async def run_screening(
         steps_cfg = {s: SelectedStepConfig(model=m) for s, m in combo.items()}
 
         pred_usd = predict_combo_cost_usd(combo, models, profiles)
-        # Include approximate judge overhead per scenario in budget reservation guard
         judge_cfg = models[judge_model_id]
         est_judge_usd = judge_cfg.cost_usd(600, 120)
         est_per_sc_micro = usd_to_micro(pred_usd + est_judge_usd)
 
         rows = []
         stop_status: str | None = None
+        failed_err: str | None = None
         for sc in subset:
             if ledger.global_spent_micro + est_per_sc_micro > ledger.total_budget_micro:
                 stop_status = "stopped_budget"
@@ -121,6 +125,10 @@ async def run_screening(
             except RateLimitedError:
                 stop_status = "stopped_quota"
                 break
+            except Exception as exc:
+                logger.warning("Screening combo %s failed on %s: %s", cid, sc.id, exc)
+                failed_err = str(exc)
+                break
 
         spend_usd = micro_to_usd(ledger.global_spent_micro)
         if stop_status is not None:
@@ -134,7 +142,24 @@ async def run_screening(
             )
             records.append(rec)
             seen_combos[key] = rec
+            if on_record is not None:
+                on_record(records)
             return rec, stop_status
+
+        if failed_err is not None:
+            rec = _combo_record(
+                combo_id=cid,
+                combo=combo,
+                phase="screen",
+                rows=rows,
+                search_spend_usd=spend_usd,
+                status="failed",
+            )
+            records.append(rec)
+            seen_combos[key] = rec
+            if on_record is not None:
+                on_record(records)
+            return rec, None
 
         agg = aggregate_rows(rows)
         passed = agg.quality >= (min_quality - SCREEN_MARGIN)
@@ -148,6 +173,8 @@ async def run_screening(
         )
         records.append(rec)
         seen_combos[key] = rec
+        if on_record is not None:
+            on_record(records)
         return rec, None
 
     ref_rec, stop_reason = await _eval_subset_combo(ref_combo, "ref")
@@ -156,8 +183,29 @@ async def run_screening(
             surviving[step] = [ref_combo[step]]
         return ScreenOutput(ref_combo, ref_rec, surviving, records, stop_reason)
 
+    # If the strongest reference combo itself errored out, fall back to a working combo before swaps
+    if ref_rec.n_scenarios < len(subset):
+        for step in steps:
+            for alt_mid in reversed(eligible[step]):
+                if alt_mid == ref_combo[step]:
+                    continue
+                trial_ref = dict(ref_combo)
+                trial_ref[step] = alt_mid
+                alt_rec, stop_reason = await _eval_subset_combo(trial_ref, f"recover-{alt_mid}")
+                if stop_reason is not None:
+                    for s in steps:
+                        surviving[s] = surviving[s] or [ref_combo[s]]
+                    return ScreenOutput(ref_combo, ref_rec, surviving, records, stop_reason)
+                if alt_rec.n_scenarios == len(subset):
+                    ref_combo = trial_ref
+                    ref_rec = alt_rec
+                    break
+            if ref_rec.n_scenarios == len(subset):
+                break
+
     for step in steps:
-        surviving[step].append(ref_combo[step])
+        if ref_rec.n_scenarios == len(subset):
+            surviving[step].append(ref_combo[step])
         for cand_mid in eligible[step]:
             if cand_mid == ref_combo[step]:
                 continue
@@ -165,8 +213,18 @@ async def run_screening(
             trial[step] = cand_mid
             rec, stop_reason = await _eval_subset_combo(trial, f"{step}-{cand_mid}")
             if stop_reason is not None:
+                for s in steps:
+                    if not surviving[s]:
+                        surviving[s] = [ref_combo[s]]
                 return ScreenOutput(ref_combo, ref_rec, surviving, records, stop_reason)
-            if rec.status == "passed" and cand_mid not in surviving[step]:
+            if (
+                rec.n_scenarios == len(subset)
+                and rec.status == "passed"
+                and cand_mid not in surviving[step]
+            ):
                 surviving[step].append(cand_mid)
+        if not surviving[step]:
+            # Keep all eligible fallbacks if everything failed quality bar on subset
+            surviving[step] = list(eligible[step])
 
     return ScreenOutput(ref_combo, ref_rec, surviving, records, None)

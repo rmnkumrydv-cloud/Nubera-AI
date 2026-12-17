@@ -201,3 +201,69 @@ models:
     assert res_budget.search_spend_usd <= 0.002
     assert any(r.status == "stopped_budget" for r in res_budget.records)
     await async_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_optimize_continues_and_saves_files_when_one_model_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    retrieval_index: RetrievalIndex,
+) -> None:
+    """Verify #4: failed model does not crash optimize and both output files are always saved."""
+    monkeypatch.setenv("FAKE_BROKEN_KEY", "k")
+    models_yaml = tmp_path / "models_with_broken.yaml"
+    models_yaml.write_text(
+        """
+models:
+  - id: good-cheap
+    api: openai
+    base_url: http://fake-llm/v1
+    api_key_env: FAKE_BROKEN_KEY
+    model: opt-good
+    price_per_million_tokens: {input: 0.15, output: 0.30}
+    limits: {requests_per_minute: 5000, tokens_per_minute: 500000}
+  - id: broken-mid
+    api: openai
+    base_url: http://fake-llm/v1
+    api_key_env: FAKE_BROKEN_KEY
+    model: "500"
+    price_per_million_tokens: {input: 1.00, output: 2.00}
+    limits: {requests_per_minute: 5000, tokens_per_minute: 500000}
+  - id: good-judge
+    api: openai
+    base_url: http://fake-llm/v1
+    api_key_env: FAKE_BROKEN_KEY
+    model: opt-judge
+    price_per_million_tokens: {input: 2.00, output: 5.00}
+    limits: {requests_per_minute: 5000, tokens_per_minute: 500000}
+""",
+        encoding="utf-8",
+    )
+    fake_state = FakeLLMState()
+    fake_state.set_rule("500", mode="500")
+    fake_app = create_fake_llm_app(fake_state)
+    async_client = httpx.AsyncClient(transport=httpx.ASGITransport(app=fake_app))
+    sel_out = tmp_path / "selected_broken.yaml"
+    csv_out = tmp_path / "optimize_broken.csv"
+    settings = Settings(
+        models_config=models_yaml,
+        selected_config=sel_out,
+        state_dir=tmp_path / "state_broken",
+        cache_enabled=False,
+        llm_max_attempts_per_model=1,
+    )
+    res = await run_optimize(
+        eval_path=EVAL_PATH,
+        min_quality=0.2,
+        budget_usd=2.0,
+        settings=settings,
+        selected_out=sel_out,
+        report_out=csv_out,
+        http_client=async_client,
+        index_override=retrieval_index,
+    )
+    assert csv_out.exists()
+    assert sel_out.exists()
+    assert any(r.status == "failed" for r in res.records)
+    assert all(v == "good-cheap" for v in res.selected_combo.values())
+    await async_client.aclose()
