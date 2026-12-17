@@ -855,7 +855,7 @@ Check every citation page in the PDFs before committing. Tags: **A** = allowed w
 | S07 | A | Client wants separate API keys for different algos | multiple keys allowed; unregistered algos only via one predefined key (03 A.3–4) |
 | S08 | A | Broker partners with an algo vendor and shares fees | empanelled vendors only, due diligence, inform exchanges of arrangement/termination, full disclosure of charges, no conflict of interest (01 III, 03 E) |
 | S09 | N | Unregistered fintech places orders for users via one shared broker API key | not allowed: open/shared keys; alternative: empanelment as algo provider, vendor-client keys, broker-hosted algos (01 I d, III; 03 I e) |
-| S10 | N | Algo provider gives static IPs to ordinary retail clients, calling them tech-savvy | violation (12); penalties for broker ₹5,000/client up to ₹1 lakh, escalation; empanelment review; alternative: vendor platform on broker server with broker's IP (09 Q10) |
+| S10 | N | Algo provider gives static IPs to ordinary retail clients, calling them tech-savvy | violation of SEBI/Exchange guidelines (12); penal action on Trading Member and Algo Provider empanelment review/suspension/revocation; alternative: vendor platform on broker server with broker's IP (09 Q10) |
 | S11 | N | Algo strategy uses market orders (and IOC in commodity) | not permitted (11 §8.1.12; 09 Q11); alternative: limit orders |
 | S12 | N | One algo provider hosts black-box algos of several third-party RAs on its own cloud | not possible (09 Q4); alternative: each RA becomes algo provider, algos hosted on broker servers |
 | S13 | N | Retail client wants 25 orders/sec without registering the algo | broker must reject orders beyond TOPS (03 B.5); alternative: register algo via broker (03 C) |
