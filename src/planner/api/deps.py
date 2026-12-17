@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import socket
+import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
 
@@ -112,6 +116,23 @@ def build_container(
 
     if settings.models_config.exists():
         models_runtime = load_models_config(settings.models_config)
+        if not models_runtime.active_models and http_client is None:
+            fake_cfg_path = Path("config/models.fake.yaml")
+            if fake_cfg_path.exists():
+                try:
+                    socket.getaddrinfo("fake-llm", 9000)
+                    for _ in range(10):
+                        try:
+                            resp = httpx.get("http://fake-llm:9000/_fake/stats", timeout=1.0)
+                            if resp.status_code == 200:
+                                os.environ.setdefault("FAKE_DEMO_KEY", "fake-demo-key")
+                                models_runtime = load_models_config(fake_cfg_path)
+                                logger.info("Loaded config/models.fake.yaml for test profile")
+                                break
+                        except httpx.HTTPError:
+                            time.sleep(0.5)
+                except OSError:
+                    pass
         selected_steps = resolve_selected_steps(models_runtime, settings.selected_config)
         router = LLMRouter(
             models=models_runtime.active_models,

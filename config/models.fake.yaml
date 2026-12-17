@@ -1,0 +1,17 @@
+# Fallback configuration used automatically by `docker compose --profile test up`
+# when no live provider API keys are configured in .env.
+models:
+  - id: fake-fast
+    api: openai
+    base_url: http://fake-llm:9000/v1
+    api_key_env: FAKE_DEMO_KEY
+    model: fake-fast-model
+    price_per_million_tokens: {input: 0.15, output: 0.30}
+    limits: {requests_per_minute: 300, tokens_per_minute: 200000}
+  - id: fake-strong
+    api: anthropic
+    base_url: http://fake-llm:9000
+    api_key_env: FAKE_DEMO_KEY
+    model: fake-strong-model
+    price_per_million_tokens: {input: 1.00, output: 3.00}
+    limits: {requests_per_minute: 300, tokens_per_minute: 200000}

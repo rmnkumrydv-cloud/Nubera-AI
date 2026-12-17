@@ -64,9 +64,11 @@ models:
 
 Notes:
 - Models whose `api_key_env` is unset are skipped at startup with a warning.
-- A minimal file containing only a `models:` list works (`pipeline.steps` defaults to `[analyze, draft, verify]`; `eval.judge` defaults to the highest-output-price active model).
+- A minimal file containing only a `models:` list works (`pipeline.steps` defaults to `[analyze, draft, verify]`; `eval.judge` defaults to the highest-output-price active model; default `max_output_tokens` are `{analyze: 1000, draft: 4096, verify: 1000}` with automatic tight-TPM clamping when needed).
+- OpenAI-compatible reasoning models (`temperature` rejection / `max_completion_tokens`) and Anthropic models (parameter/prefill restrictions) are auto-detected on HTTP 400 and cached per model without code changes.
+- Default budget caps in [src/planner/settings.py](src/planner/settings.py) and [.env.example](.env.example) are `MAX_COST_PER_REQUEST_USD=0.50` and `TOTAL_BUDGET_USD=10.00` (sufficient for paid OpenAI/Claude models; override via `.env` or per-request `max_cost_usd`).
 - If `config/selected.yaml` is missing or references unknown/stale model IDs, the service warns and falls back to the strongest active model per step.
-- Verify the Groq model limits and prices in [config/models.yaml](config/models.yaml) against your own Groq console limits page before live runs.
+- Verify model limits and prices in [config/models.yaml](config/models.yaml) against your provider console before live runs.
 
 ## Running `optimize`, Evaluation, Load Tests, and Tests
 
